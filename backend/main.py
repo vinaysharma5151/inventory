@@ -47,56 +47,62 @@ if not logger.handlers:
 # ---------------------------------------------------------------------------
 # Lifespan: database schema init & background reminder scheduler
 # ---------------------------------------------------------------------------
+async def _dispatch_reminders_nonblocking(phase: str) -> None:
+    """Run synchronous WhatsApp reminder dispatches in a worker thread so the server stays responsive."""
+    from backend.services.whatsapp import dispatch_due_pickup_reminders, dispatch_due_return_reminders
+
+    p_res = await asyncio.to_thread(dispatch_due_pickup_reminders)
+    p_sent = p_res.get("sent_count", 0)
+    if p_sent > 0:
+        await asyncio.sleep(3)
+    r_res = await asyncio.to_thread(dispatch_due_return_reminders)
+    r_sent = r_res.get("sent_count", 0)
+    if p_sent > 0 or r_sent > 0:
+        logger.info(f"[WHATSAPP SCHEDULER] {phase} auto-dispatched {p_sent} pickup and {r_sent} return reminder(s).")
+
+
 async def _reminder_scheduler_loop():
-    """Background worker: scans and auto-dispatches pickup & return reminders on startup and every 30 minutes."""
-    # Warm-up scan: 10s after boot, verify gateway and dispatch any pending reminders
+    """Background worker: scans and auto-dispatches pickup & return reminders after startup and every 30 minutes."""
+    # Warm-up scan: 10s after boot, let server bind first then dispatch any pending reminders
     await asyncio.sleep(10)
     try:
-        from backend.services.whatsapp import dispatch_due_pickup_reminders, dispatch_due_return_reminders
-        p_res = dispatch_due_pickup_reminders()
-        p_sent = p_res.get("sent_count", 0)
-        if p_sent > 0:
-            await asyncio.sleep(3)
-        r_res = dispatch_due_return_reminders()
-        r_sent = r_res.get("sent_count", 0)
-        if p_sent > 0 or r_sent > 0:
-            logger.info(f"[WHATSAPP SCHEDULER] Warmup scan auto-dispatched {p_sent} pickup and {r_sent} return reminder(s).")
+        await _dispatch_reminders_nonblocking("Warmup scan")
+    except asyncio.CancelledError:
+        return
     except Exception as e:
         logger.warning(f"[WHATSAPP SCHEDULER] Error in warmup reminder check: {e}")
 
     while True:
         try:
             await asyncio.sleep(1800)
-            from backend.services.whatsapp import dispatch_due_pickup_reminders, dispatch_due_return_reminders
-            p_res = dispatch_due_pickup_reminders()
-            r_res = dispatch_due_return_reminders()
-            p_sent = p_res.get("sent_count", 0)
-            r_sent = r_res.get("sent_count", 0)
-            if p_sent > 0 or r_sent > 0:
-                logger.info(f"[WHATSAPP SCHEDULER] Auto-dispatched {p_sent} pickup and {r_sent} return reminder(s).")
+            await _dispatch_reminders_nonblocking("Periodic scan")
         except asyncio.CancelledError:
             break
         except Exception as e:
             logger.warning(f"[WHATSAPP SCHEDULER] Error in reminder scheduler loop: {e}")
 
 
+def _run_startup_backup() -> None:
+    """Create a SQLite snapshot and CSV backup on app startup without blocking or failing boot."""
+    try:
+        from backend.services.backup_service import create_database_backup, update_inventory_csv_backup
+        db_backup = create_database_backup()
+        csv_res = update_inventory_csv_backup()
+        if db_backup or csv_res.get("success"):
+            logger.info(
+                f"[BACKUP] Startup backup complete (db={db_backup or 'none'}, csv={csv_res.get('filename')}, items={csv_res.get('count', 0)})."
+            )
+        else:
+            logger.warning(f"[BACKUP] Startup backup notice: {csv_res.get('message')}")
+    except Exception as e:
+        logger.warning(f"[BACKUP] Startup backup failed (isolated): {e}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Initializing database and application services...")
     init_db()
-    try:
-        from backend.services.whatsapp import dispatch_due_pickup_reminders, dispatch_due_return_reminders
-        p_res = dispatch_due_pickup_reminders()
-        p_sent = p_res.get("sent_count", 0)
-        if p_sent > 0:
-            await asyncio.sleep(3)
-        r_res = dispatch_due_return_reminders()
-        r_sent = r_res.get("sent_count", 0)
-        if p_sent > 0 or r_sent > 0:
-            logger.info(f"[WHATSAPP] Sent {p_sent} pickup and {r_sent} return reminder(s) on startup.")
-    except Exception as e:
-        logger.warning(f"[WHATSAPP] Startup reminder check notice: {e}")
-
+    await asyncio.to_thread(_run_startup_backup)
     scheduler_task = asyncio.create_task(_reminder_scheduler_loop())
     logger.info("Application ready.")
     try:
