@@ -125,6 +125,26 @@ export const articlesApi = {
   },
 
   /**
+   * Uploads or replaces an existing article's customer Aadhaar card photo.
+   * @param {number|string} id - Article database ID
+   * @param {Blob|File} photoBlob - Raw photo file or compressed image blob
+   * @returns {Promise<{success: boolean, article: object, message?: string}>}
+   */
+  async uploadAadhaarPhoto(id, photoBlob) {
+    const formData = new FormData();
+    formData.append('photo', photoBlob, 'aadhaar.jpg');
+    const res = await request(`${API_BASE}/articles/${id}/aadhaar-photo`, {
+      method: 'POST',
+      body: formData
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.detail || data.message || 'Failed to update Aadhaar photo');
+    }
+    return data;
+  },
+
+  /**
    * Clears all remaining balance dues for an article (restricted to Owner).
    * @param {number|string} id - Article database ID
    * @param {string} [notes] - Optional note regarding payment

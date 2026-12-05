@@ -52,6 +52,32 @@ def _get_or_404(article_id: int) -> dict:
     return article_row_to_dict(row)
 
 
+def _normalize_aadhaar(value: Optional[str]) -> Optional[str]:
+    """Strip spaces/dashes from Aadhaar input and validate 12 digits if non-empty."""
+    if value is None:
+        return None
+    cleaned = re.sub(r"[\s\-]", "", str(value)).strip()
+    if not cleaned:
+        return None
+    if not re.fullmatch(r"\d{12}", cleaned):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Aadhaar number must be exactly 12 digits.",
+        )
+    return cleaned
+
+
+def _remove_upload_file(img_path: Optional[str]) -> None:
+    """Safely delete an uploaded image from disk (skipping seeded sample images)."""
+    if img_path and "sample_" not in img_path:
+        try:
+            full_path = DATA_DIR / img_path.lstrip("/")
+            if full_path.exists():
+                full_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
@@ -81,9 +107,10 @@ def list_articles(
             customer_name LIKE ? OR
             customer_phone LIKE ? OR
             customer_alt_phone LIKE ? OR
+            aadhaar_number LIKE ? OR
             salesman_name LIKE ?
         )"""
-        params.extend([search_pattern] * 6)
+        params.extend([search_pattern] * 7)
 
     if category and category.lower() != "all":
         query += " AND category = ?"
@@ -204,6 +231,8 @@ async def create_article(
     customer_phone:   Optional[str]   = Form(None),
     customer_alt_phone: Optional[str] = Form(None),
     customer_address: Optional[str]   = Form(None),
+    aadhaar_number:   Optional[str]   = Form(None),
+    aadhaar_photo:    Optional[UploadFile] = File(None),
     pickup_date:      Optional[str]   = Form(None),
     booking_date:     Optional[str]   = Form(None),
     return_date:      Optional[str]   = Form(None),
@@ -234,6 +263,17 @@ async def create_article(
 
     # Save photo using specialized image pipeline
     image_path = save_article_image(photo, final_id)
+
+    # Validate & optionally save Aadhaar number and photo
+    clean_aadhaar = _normalize_aadhaar(aadhaar_number)
+    aadhaar_image_path = None
+    if aadhaar_photo and getattr(aadhaar_photo, "filename", None):
+        if not (aadhaar_photo.content_type or "").startswith("image/"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Only image files are allowed for Aadhaar photo.",
+            )
+        aadhaar_image_path = save_article_image(aadhaar_photo, f"{final_id}_aadhaar")
 
     price_f   = max(0.0, float(price or 0))
     advance_f = max(0.0, float(advance_amount or 0))
@@ -271,9 +311,10 @@ async def create_article(
            (article_id, title, category, price, security_deposit,
             advance_amount, balance_amount, notes,
             image_path, source, customer_name, customer_phone, customer_alt_phone, customer_address,
+            aadhaar_number, aadhaar_image_path,
             pickup_date, booking_date, return_date, salesman_name,
             status, has_jewellery, jewellery_details, jewellery_price)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             final_id,
             final_title,
@@ -289,6 +330,8 @@ async def create_article(
             customer_phone or None,
             customer_alt_phone or None,
             customer_address or None,
+            clean_aadhaar,
+            aadhaar_image_path,
             pickup_date or None,
             booking_date or None,
             return_date or None,
@@ -362,7 +405,8 @@ async def update_article(
     allowed = {
         "article_id", "title", "category", "price", "security_deposit",
         "advance_amount", "balance_amount", "notes",
-        "customer_name", "customer_phone", "customer_alt_phone", "customer_address", "pickup_date", "booking_date",
+        "customer_name", "customer_phone", "customer_alt_phone", "customer_address", "aadhaar_number",
+        "pickup_date", "booking_date",
         "return_date", "salesman_name", "status",
         "has_jewellery", "jewellery_details", "jewellery_price",
     }
@@ -480,14 +524,7 @@ async def update_article_photo(
     new_image_path = save_article_image(photo, article.get("article_id") or str(article_id))
 
     # Remove previous image file if not a seeded sample
-    old_img = article.get("image_path", "")
-    if old_img and "sample_" not in old_img:
-        try:
-            full_path = DATA_DIR / old_img.lstrip("/")
-            if full_path.exists():
-                full_path.unlink(missing_ok=True)
-        except Exception:
-            pass
+    _remove_upload_file(article.get("image_path", ""))
 
     db = get_db()
     db.execute(
@@ -514,6 +551,57 @@ async def update_article_photo(
         "success": True,
         "article": updated,
         "message": "Garment photo updated successfully.",
+    }
+
+
+@router.post("/articles/{article_id}/aadhaar-photo")
+async def update_aadhaar_photo(
+    article_id: int,
+    photo: UploadFile = File(...),
+    request: Request = None,
+    current_user: dict = Depends(require_staff_or_owner),
+):
+    """
+    Upload or replace customer Aadhaar card photo for an existing article.
+    Validates image, strips metadata, saves medium JPEG, and broadcasts update.
+    """
+    if not (photo.content_type or "").startswith("image/"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only image files are allowed.",
+        )
+
+    article = _get_or_404(article_id)
+    aid_str = article.get("article_id") or str(article_id)
+    new_aadhaar_path = save_article_image(photo, f"{aid_str}_aadhaar")
+
+    _remove_upload_file(article.get("aadhaar_image_path", ""))
+
+    db = get_db()
+    db.execute(
+        "UPDATE articles SET aadhaar_image_path = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_aadhaar_path, article_id),
+    )
+    db.commit()
+
+    updated = _get_or_404(article_id)
+
+    ip = get_client_ip(request) if request else None
+    log_audit_event(
+        db,
+        action="UPDATE_AADHAAR_PHOTO",
+        username=current_user.get("username"),
+        role=current_user.get("role"),
+        target_id=str(article_id),
+        details=f"Updated Aadhaar photo for article {aid_str}",
+        ip_address=ip,
+    )
+
+    await broadcast("UPDATE_ARTICLE", updated)
+    return {
+        "success": True,
+        "article": updated,
+        "message": "Aadhaar card photo updated successfully.",
     }
 
 
@@ -649,15 +737,9 @@ async def return_article(
     """
     article = _get_or_404(article_id)
 
-    # 1. Remove photo file from uploads/ (skip sample_ seeded images)
-    img = article.get("image_path", "")
-    if img and "sample_" not in img:
-        try:
-            full_path = DATA_DIR / img.lstrip("/")
-            if full_path.exists():
-                full_path.unlink(missing_ok=True)
-        except Exception:
-            pass
+    # 1. Remove photo files from uploads/ (skip sample_ seeded images)
+    _remove_upload_file(article.get("image_path", ""))
+    _remove_upload_file(article.get("aadhaar_image_path", ""))
 
     # 2. Delete article data from SQLite database (backup files are never touched)
     db = get_db()
@@ -698,12 +780,9 @@ async def delete_article(
     """
     article = _get_or_404(article_id)
 
-    # Remove image file unless it's a seeded sample
-    img = article.get("image_path", "")
-    if img and "sample_" not in img:
-        full_path = DATA_DIR / img.lstrip("/")
-        if full_path.exists():
-            full_path.unlink(missing_ok=True)
+    # Remove image files unless seeded sample
+    _remove_upload_file(article.get("image_path", ""))
+    _remove_upload_file(article.get("aadhaar_image_path", ""))
 
     db = get_db()
     db.execute("DELETE FROM articles WHERE id = ?", (article_id,))

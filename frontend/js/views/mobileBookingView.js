@@ -14,6 +14,7 @@ import { showToast } from '../toast.js';
 import { initMobileCamera } from './mobile/mobileCamera.js';
 import { initPaymentCalculator } from './mobile/paymentCalculator.js';
 import { initSubmitOverlay } from './mobile/mobileSubmitOverlay.js';
+import { compressToMediumResolution } from '../imageUtils.js';
 
 function escapeHtml(str) {
   if (!str) return '';
@@ -41,6 +42,8 @@ export function createMobileBookingView(containerEl, state) {
   let paymentController = null;
   let overlayController = null;
   let editingArticle = null;
+  let aadhaarPhotoBlob = null;
+  let aadhaarPreviewUrl = null;
 
   const renderMain = () => {
     containerEl.innerHTML = `
@@ -364,6 +367,73 @@ export function createMobileBookingView(containerEl, state) {
                   <textarea id="m-cust-addr" rows="2" class="input-field" placeholder="Delivery address, city or alteration notes..."></textarea>
                 </div>
               </div>
+
+              <!-- Aadhaar Card Number -->
+              <div class="aadhaar-field-group">
+                <label class="input-label" for="m-cust-aadhaar">Aadhaar Card No. (Optional)</label>
+                <span id="m-aadhaar-hint" class="mobile-field-hint">12-digit Aadhaar number (e.g. 1234 5678 9012)</span>
+                <div class="input-with-icon">
+                  <span class="field-icon">${renderIcon('idCard', { size: 16 })}</span>
+                  <input
+                    type="text"
+                    id="m-cust-aadhaar"
+                    name="aadhaar_number"
+                    class="input-field font-mono"
+                    inputmode="numeric"
+                    maxlength="14"
+                    pattern="(\d{4}\s?\d{4}\s?\d{4})?"
+                    autocomplete="off"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    enterkeyhint="next"
+                    placeholder="e.g. 1234 5678 9012"
+                    aria-describedby="m-aadhaar-hint"
+                    aria-invalid="false"
+                  />
+                </div>
+                <div id="m-aadhaar-error" class="mobile-field-error" style="display: none;">
+                  <span role="img" aria-label="Error">❌</span> Enter a valid 12-digit Aadhaar number.
+                </div>
+              </div>
+
+              <!-- Aadhaar Card Photo -->
+              <div class="aadhaar-photo-section">
+                <label class="input-label">Aadhaar Card Photo (Optional)</label>
+                <span class="mobile-field-hint">Snap or upload customer's Aadhaar ID card</span>
+
+                <div id="m-aadhaar-empty" class="aadhaar-upload-actions">
+                  <button type="button" id="btn-m-aadhaar-camera" class="btn btn-outline btn-sm aadhaar-action-btn">
+                    ${renderIcon('camera', { size: 16 })}
+                    <span>Take Aadhaar Photo</span>
+                  </button>
+                  <button type="button" id="btn-m-aadhaar-gallery" class="btn btn-outline btn-sm aadhaar-action-btn">
+                    ${renderIcon('image', { size: 16 })}
+                    <span>From Gallery</span>
+                  </button>
+                </div>
+
+                <div id="m-aadhaar-preview-wrap" class="aadhaar-preview-wrap" style="display: none;">
+                  <img id="m-aadhaar-preview-img" class="aadhaar-preview-img" alt="Customer Aadhaar Card Preview" />
+                  <div class="aadhaar-preview-controls">
+                    <button type="button" id="btn-m-aadhaar-retake" class="btn btn-outline btn-xs aadhaar-ctrl-btn">
+                      ${renderIcon('camera', { size: 14 })}
+                      <span>Retake</span>
+                    </button>
+                    <button type="button" id="btn-m-aadhaar-replace-gallery" class="btn btn-outline btn-xs aadhaar-ctrl-btn">
+                      ${renderIcon('image', { size: 14 })}
+                      <span>Gallery</span>
+                    </button>
+                    <button type="button" id="btn-m-aadhaar-clear" class="btn btn-ghost btn-xs aadhaar-ctrl-btn aadhaar-clear-btn" title="Remove Aadhaar Photo">
+                      ${renderIcon('x', { size: 14 })}
+                      <span>Remove</span>
+                    </button>
+                  </div>
+                </div>
+
+                <input type="file" id="m-aadhaar-camera-input" accept="image/*" capture="environment" style="display: none;" />
+                <input type="file" id="m-aadhaar-gallery-input" accept="image/*" style="display: none;" />
+              </div>
             </div>
           </div>
 
@@ -404,6 +474,13 @@ export function createMobileBookingView(containerEl, state) {
     const custPhoneInput = containerEl.querySelector('#m-cust-phone');
     const custAltPhoneInput = containerEl.querySelector('#m-cust-alt-phone');
     const custAddrInput = containerEl.querySelector('#m-cust-addr');
+    const custAadhaarInput = containerEl.querySelector('#m-cust-aadhaar');
+    const aadhaarErrorEl = containerEl.querySelector('#m-aadhaar-error');
+    const aadhaarEmptyEl = containerEl.querySelector('#m-aadhaar-empty');
+    const aadhaarPreviewWrap = containerEl.querySelector('#m-aadhaar-preview-wrap');
+    const aadhaarPreviewImg = containerEl.querySelector('#m-aadhaar-preview-img');
+    const aadhaarCameraInput = containerEl.querySelector('#m-aadhaar-camera-input');
+    const aadhaarGalleryInput = containerEl.querySelector('#m-aadhaar-gallery-input');
     const priceInput = containerEl.querySelector('#m-price-input');
     const advanceInput = containerEl.querySelector('#m-advance-input');
     const submitBtn = containerEl.querySelector('#btn-submit-booking');
@@ -541,6 +618,104 @@ export function createMobileBookingView(containerEl, state) {
 
     custNameInput.addEventListener('input', () => updateSubmitState());
 
+    // --- Aadhaar Card Number & Photo State ---
+    aadhaarPhotoBlob = null;
+    if (aadhaarPreviewUrl) {
+      URL.revokeObjectURL(aadhaarPreviewUrl);
+      aadhaarPreviewUrl = null;
+    }
+
+    const formatAadhaarDisplay = (raw) => {
+      const digits = String(raw || '').replace(/\D/g, '').slice(0, 12);
+      return digits.replace(/(\d{4})(?=\d)/g, '$1 ');
+    };
+
+    const getAadhaarDigits = () => {
+      return (custAadhaarInput?.value || '').replace(/\D/g, '');
+    };
+
+    const setAadhaarError = (show) => {
+      if (!custAadhaarInput || !aadhaarErrorEl) return;
+      if (show) {
+        aadhaarErrorEl.style.display = 'flex';
+        custAadhaarInput.setAttribute('aria-invalid', 'true');
+        custAadhaarInput.setAttribute('aria-describedby', 'm-aadhaar-hint m-aadhaar-error');
+      } else {
+        aadhaarErrorEl.style.display = 'none';
+        custAadhaarInput.setAttribute('aria-invalid', 'false');
+        custAadhaarInput.setAttribute('aria-describedby', 'm-aadhaar-hint');
+      }
+    };
+
+    if (custAadhaarInput) {
+      custAadhaarInput.addEventListener('input', () => {
+        custAadhaarInput.value = formatAadhaarDisplay(custAadhaarInput.value);
+        const digits = getAadhaarDigits();
+        if (digits.length === 0 || digits.length === 12) {
+          setAadhaarError(false);
+        }
+      });
+
+      custAadhaarInput.addEventListener('blur', () => {
+        const digits = getAadhaarDigits();
+        setAadhaarError(digits.length > 0 && digits.length !== 12);
+      });
+    }
+
+    const showAadhaarPreview = (src, isBlob = false) => {
+      if (!aadhaarPreviewWrap || !aadhaarPreviewImg || !aadhaarEmptyEl) return;
+      if (aadhaarPreviewUrl && !isBlob) {
+        URL.revokeObjectURL(aadhaarPreviewUrl);
+        aadhaarPreviewUrl = null;
+      }
+      aadhaarPreviewImg.src = src;
+      aadhaarEmptyEl.style.display = 'none';
+      aadhaarPreviewWrap.style.display = 'flex';
+    };
+
+    const clearAadhaarPhoto = () => {
+      aadhaarPhotoBlob = null;
+      if (aadhaarPreviewUrl) {
+        URL.revokeObjectURL(aadhaarPreviewUrl);
+        aadhaarPreviewUrl = null;
+      }
+      if (aadhaarPreviewImg) aadhaarPreviewImg.src = '';
+      if (aadhaarPreviewWrap) aadhaarPreviewWrap.style.display = 'none';
+      if (aadhaarEmptyEl) aadhaarEmptyEl.style.display = 'grid';
+      if (aadhaarCameraInput) aadhaarCameraInput.value = '';
+      if (aadhaarGalleryInput) aadhaarGalleryInput.value = '';
+    };
+
+    const handleAadhaarFileSelected = async (file) => {
+      if (!file) return;
+      try {
+        const compressed = await compressToMediumResolution(file);
+        if (!compressed) return;
+        if (aadhaarPreviewUrl) URL.revokeObjectURL(aadhaarPreviewUrl);
+        aadhaarPhotoBlob = compressed;
+        aadhaarPreviewUrl = URL.createObjectURL(compressed);
+        showAadhaarPreview(aadhaarPreviewUrl, true);
+      } catch (err) {
+        console.error('Failed to process Aadhaar image:', err);
+        showToast('Could not process Aadhaar photo. Try another image.', 'error');
+      }
+    };
+
+    containerEl.querySelector('#btn-m-aadhaar-camera')?.addEventListener('click', () => aadhaarCameraInput?.click());
+    containerEl.querySelector('#btn-m-aadhaar-retake')?.addEventListener('click', () => aadhaarCameraInput?.click());
+    containerEl.querySelector('#btn-m-aadhaar-gallery')?.addEventListener('click', () => aadhaarGalleryInput?.click());
+    containerEl.querySelector('#btn-m-aadhaar-replace-gallery')?.addEventListener('click', () => aadhaarGalleryInput?.click());
+    containerEl.querySelector('#btn-m-aadhaar-clear')?.addEventListener('click', clearAadhaarPhoto);
+
+    aadhaarCameraInput?.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (file) handleAadhaarFileSelected(file);
+    });
+    aadhaarGalleryInput?.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (file) handleAadhaarFileSelected(file);
+    });
+
     // --- Search & Edit Mode Functions ---
     let searchStatusTimeout = null;
     const showSearchStatus = (msg, type = 'info') => {
@@ -635,6 +810,14 @@ export function createMobileBookingView(containerEl, state) {
         if (custPhoneInput) custPhoneInput.value = article.customer_phone || '';
         if (custAltPhoneInput) custAltPhoneInput.value = article.customer_alt_phone || '';
         if (custAddrInput) custAddrInput.value = article.customer_address || article.notes || '';
+        if (custAadhaarInput) {
+          custAadhaarInput.value = formatAadhaarDisplay(article.aadhaar_number || '');
+          setAadhaarError(false);
+        }
+        clearAadhaarPhoto();
+        if (article.aadhaar_image_path) {
+          showAadhaarPreview(article.aadhaar_image_path, false);
+        }
 
         // Update Search Card Customer / Person Name Result Box
         const searchNameResult = containerEl.querySelector('#m-search-name-result');
@@ -871,6 +1054,9 @@ export function createMobileBookingView(containerEl, state) {
       custPhoneInput.value = '';
       if (custAltPhoneInput) custAltPhoneInput.value = '';
       custAddrInput.value = '';
+      if (custAadhaarInput) custAadhaarInput.value = '';
+      setAadhaarError(false);
+      clearAadhaarPhoto();
       if (advanceInput) advanceInput.value = '';
       fetchNextId();
       updateSubmitState();
@@ -900,6 +1086,15 @@ export function createMobileBookingView(containerEl, state) {
           ? (parseFloat(jewelPriceInput.value) || (editingArticle ? editingArticle.jewellery_price : 0) || 0)
           : 0;
 
+        const aadhaarDigits = getAadhaarDigits();
+        if (aadhaarDigits.length > 0 && aadhaarDigits.length !== 12) {
+          setAadhaarError(true);
+          custAadhaarInput?.focus();
+          custAadhaarInput?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          showToast('Please enter a valid 12-digit Aadhaar number.', 'error');
+          return;
+        }
+
         if (editingArticle) {
           // --- EDIT EXISTING ARTICLE ---
           // Fallback rule: if any field remains blank, DO NOT overwrite it — keep existing value!
@@ -907,6 +1102,7 @@ export function createMobileBookingView(containerEl, state) {
           const finalPhone = custPhoneInput.value.trim() || editingArticle.customer_phone || '';
           const finalAltPhone = (custAltPhoneInput ? custAltPhoneInput.value.trim() : '') || editingArticle.customer_alt_phone || null;
           const finalAddress = custAddrInput.value.trim() || editingArticle.customer_address || editingArticle.notes || '';
+          const finalAadhaar = aadhaarDigits || editingArticle.aadhaar_number || null;
           const finalPickup = pickupInput.value || editingArticle.pickup_date || '';
           const finalReturn = returnInput.value || editingArticle.return_date || '';
           const finalCategory = category || editingArticle.category || 'Bridal';
@@ -945,6 +1141,7 @@ export function createMobileBookingView(containerEl, state) {
             customer_phone: finalPhone,
             customer_alt_phone: finalAltPhone,
             customer_address: finalAddress,
+            aadhaar_number: finalAadhaar,
             pickup_date: finalPickup,
             return_date: finalReturn,
             booking_date: editingArticle.booking_date || getISODate(0),
@@ -966,6 +1163,18 @@ export function createMobileBookingView(containerEl, state) {
               const photoRes = await api.uploadArticlePhoto(editingArticle.id, photoBlob);
               if (photoRes && photoRes.article) {
                 updatedArticle = photoRes.article;
+              }
+            }
+
+            // 3. If a new or replacement Aadhaar card photo was captured/selected, upload it
+            if (aadhaarPhotoBlob) {
+              overlayController.showProgress(
+                'Uploading Aadhaar Photo...',
+                `Saving Aadhaar card photo for #${finalId}...`
+              );
+              const aadhaarRes = await api.uploadAadhaarPhoto(editingArticle.id, aadhaarPhotoBlob);
+              if (aadhaarRes && aadhaarRes.article) {
+                updatedArticle = aadhaarRes.article;
               }
             }
 
@@ -1012,6 +1221,12 @@ export function createMobileBookingView(containerEl, state) {
           formData.append('customer_phone', custPhoneInput.value.trim());
           formData.append('customer_alt_phone', custAltPhoneInput ? custAltPhoneInput.value.trim() : '');
           formData.append('customer_address', custAddrInput.value.trim());
+          if (aadhaarDigits) {
+            formData.append('aadhaar_number', aadhaarDigits);
+          }
+          if (aadhaarPhotoBlob) {
+            formData.append('aadhaar_photo', aadhaarPhotoBlob, `${finalId}_aadhaar.jpg`);
+          }
           formData.append('pickup_date', pickupInput.value);
           formData.append('return_date', returnInput.value);
           formData.append('booking_date', getISODate(0));
@@ -1050,6 +1265,10 @@ export function createMobileBookingView(containerEl, state) {
   return {
     destroy() {
       if (cameraController) cameraController.destroy();
+      if (aadhaarPreviewUrl) {
+        URL.revokeObjectURL(aadhaarPreviewUrl);
+        aadhaarPreviewUrl = null;
+      }
     },
     updateShopName(newName) {
       if (newName) {

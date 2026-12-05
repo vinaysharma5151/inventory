@@ -27,6 +27,7 @@ class ArticleUpdate(BaseModel):
     customer_phone:   Optional[str]   = None
     customer_alt_phone: Optional[str] = None
     customer_address: Optional[str]   = None
+    aadhaar_number:   Optional[str]   = None
     pickup_date:      Optional[str]   = None
     booking_date:     Optional[str]   = None
     return_date:      Optional[str]   = None
@@ -76,6 +77,19 @@ class ArticleUpdate(BaseModel):
         """Strip spaces and dashes from phone numbers, allow empty or digits."""
         if v is not None:
             cleaned = re.sub(r"[\s\-\(\)]", "", str(v))
+            return cleaned
+        return v
+
+    @field_validator("aadhaar_number", mode="before")
+    @classmethod
+    def validate_aadhaar(cls, v):
+        """Normalize Aadhaar number (strip spaces/dashes) and validate 12 digits if non-empty."""
+        if v is not None:
+            cleaned = re.sub(r"[\s\-]", "", str(v)).strip()
+            if not cleaned:
+                return ""
+            if not re.fullmatch(r"\d{12}", cleaned):
+                raise ValueError("Aadhaar number must be exactly 12 digits.")
             return cleaned
         return v
 

@@ -70,8 +70,12 @@ def is_port_in_use(port: int = 8000) -> bool:
 
 
 def open_browser():
-    """Wait for server to bind and open desktop browser."""
-    time.sleep(1.2)
+    """Poll until the server binds port 8000, then open the desktop browser immediately."""
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline:
+        if is_port_in_use(8000):
+            break
+        time.sleep(0.1)
     webbrowser.open("http://localhost:8000")
 
 

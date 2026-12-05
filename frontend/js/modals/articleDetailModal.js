@@ -282,6 +282,26 @@ export function openArticleDetailModal(article, shopName = 'Bhavi', { onUpdate, 
                 <span>${escapeHtml(article.customer_address)}</span>
               </div>
             ` : ''}
+
+            ${(article.aadhaar_number || article.aadhaar_image_path) ? `
+              <div class="booking-address-box" style="flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 8px;">
+                ${article.aadhaar_number ? `
+                  <div style="display: flex; align-items: center; gap: 6px;">
+                    ${renderIcon('idCard', { size: 14 })}
+                    <span class="stat-label" style="margin: 0;">Aadhaar No:</span>
+                    <span class="font-mono" style="font-weight: 600;">${escapeHtml(String(article.aadhaar_number).replace(/(\d{4})(?=\d)/g, '$1 '))}</span>
+                  </div>
+                ` : ''}
+                ${article.aadhaar_image_path ? `
+                  <div style="width: 100%;">
+                    <span class="stat-label" style="display: block; margin-bottom: 4px;">Aadhaar Card Photo</span>
+                    <a href="${escapeHtml(article.aadhaar_image_path)}" target="_blank" rel="noopener noreferrer" title="Click to view full Aadhaar photo">
+                      <img src="${escapeHtml(article.aadhaar_image_path)}" alt="Customer Aadhaar Card" style="max-width: 100%; max-height: 160px; object-fit: contain; border-radius: 6px; border: 1px solid var(--border-light, #E5E7EB); background: #fff;" />
+                    </a>
+                  </div>
+                ` : ''}
+              </div>
+            ` : ''}
           </div>
 
           ${article.notes ? `
