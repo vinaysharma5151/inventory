@@ -22,6 +22,7 @@ from backend.services.whatsapp import (
     generate_pickup_reminder_text,
     generate_return_reminder_text,
     save_openwa_credentials,
+    get_openwa_qr_code,
     send_openwa_message,
     send_booking_ebill,
     send_pickup_reminder_for_article,
@@ -66,6 +67,12 @@ def whatsapp_status(current_user: dict = Depends(require_staff_or_owner)):
         "is_ready": cfg.get("is_ready", False),
         "shop_name": cfg.get("shop_name", "Bhavi"),
     }
+
+
+@router.get("/whatsapp/qr")
+def whatsapp_qr(current_user: dict = Depends(require_staff_or_owner)):
+    """Proxies live QR code data URL from OpenWA when the session is disconnected."""
+    return get_openwa_qr_code()
 
 
 @router.post("/whatsapp/settings")

@@ -252,6 +252,96 @@ def get_whatsapp_config() -> Dict[str, Any]:
     }
 
 
+def _openwa_request(method: str, path: str, timeout: int = 12) -> Tuple[int, Dict[str, Any]]:
+    """Internal helper for authenticated OpenWA JSON requests (keeps API key server-side)."""
+    target_url = STATIC_OPENWA_SERVER_URL.rstrip("/")
+    req = urllib.request.Request(
+        f"{target_url}{path}",
+        headers={
+            "X-API-Key": STATIC_OPENWA_API_KEY,
+            "User-Agent": HTTP_USER_AGENT,
+            "Accept": "application/json",
+        },
+        method=method,
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8")
+            return resp.status, (json.loads(raw) if raw else {})
+    except urllib.error.HTTPError as he:
+        try:
+            raw = he.read().decode("utf-8")
+            return he.code, (json.loads(raw) if raw else {})
+        except Exception:
+            return he.code, {"message": f"HTTP {he.code}"}
+
+
+def get_openwa_qr_code() -> Dict[str, Any]:
+    """
+    Fetches the live QR code data URL for the configured OpenWA session.
+    Automatically triggers session start if the session is stopped/disconnected.
+    """
+    creds = get_openwa_credentials()
+    configured_sid = (creds.get("session_id") or "").strip()
+    if not configured_sid:
+        return {
+            "success": False,
+            "connected": False,
+            "error": "WhatsApp Session ID is not configured.",
+        }
+
+    session = get_openwa_active_session()
+    if session and session.get("status") == "ready":
+        return {"success": True, "connected": True, "status": "ready"}
+
+    resolved_sid = str((session.get("id") if session else None) or configured_sid).strip()
+    current_status = (session.get("status") or "").lower() if session else ""
+
+    try:
+        if current_status in ("stopped", "disconnected", "failed", "created", ""):
+            try:
+                _openwa_request("POST", f"/api/sessions/{urllib.parse.quote(resolved_sid)}/start", timeout=10)
+            except Exception as start_err:
+                logger.warning(f"[WHATSAPP] Session start trigger warning for {resolved_sid}: {start_err}")
+
+        code, data = _openwa_request("GET", f"/api/sessions/{urllib.parse.quote(resolved_sid)}/qr", timeout=12)
+        if code == 200 and data.get("qrCode"):
+            return {
+                "success": True,
+                "connected": False,
+                "status": data.get("status", "qr_ready"),
+                "qr": data.get("qrCode"),
+            }
+
+        if code == 400:
+            # OpenWA returns 400 when session already became ready or QR is still initializing
+            refreshed = get_openwa_active_session()
+            if refreshed and refreshed.get("status") == "ready":
+                return {"success": True, "connected": True, "status": "ready"}
+            return {
+                "success": True,
+                "connected": False,
+                "status": "initializing",
+                "qr": None,
+                "message": "QR code is initializing, please wait a moment...",
+            }
+
+        err_msg = data.get("message") or "Unable to fetch QR code from WhatsApp gateway."
+        logger.error(f"[WHATSAPP] OpenWA QR fetch failed ({code}) for {resolved_sid}: {err_msg}")
+        return {
+            "success": False,
+            "connected": False,
+            "error": "Unable to fetch QR code from WhatsApp gateway.",
+        }
+    except Exception as ex:
+        logger.error(f"[WHATSAPP] OpenWA QR fetch error for {resolved_sid}: {ex}")
+        return {
+            "success": False,
+            "connected": False,
+            "error": "Unable to reach WhatsApp gateway.",
+        }
+
+
 def send_openwa_message(
     to_phone: str,
     message_text: str,

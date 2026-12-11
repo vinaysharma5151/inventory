@@ -66,8 +66,10 @@ export function renderHeaderHTML(shopName, currentUser, logoUrl = null, shopTagl
             ${renderIcon('bell', { size: 15 })} Send Reminders
           </button>
 
-          <button type="button" id="btn-wa-header-setup" class="btn btn-outline btn-sm" title="Configure OpenWA Gateway & automated WhatsApp messaging">
-            ${renderIcon('messageCircle', { size: 15 })} WhatsApp
+          <button type="button" id="btn-wa-header-setup" class="btn btn-outline btn-sm" title="Checking WhatsApp connection..." style="display: inline-flex; align-items: center; gap: 6px;">
+            <span id="wa-header-dot" style="width: 8px; height: 8px; border-radius: 50%; background: #9CA3AF; display: inline-block; flex-shrink: 0;"></span>
+            ${renderIcon('messageCircle', { size: 15 })}
+            <span id="wa-header-label">WhatsApp</span>
           </button>
 
           <button type="button" id="btn-backup" class="btn btn-outline btn-sm" title="Backup all inventory records to CSV file in app folder">
@@ -99,7 +101,64 @@ export function bindHeaderEvents(containerEl, callbacks) {
   const btnAdd = containerEl.querySelector('#btn-add-garment');
   const btnLogout = containerEl.querySelector('#btn-logout');
 
-  if (btnWaSetup) btnWaSetup.addEventListener('click', () => openWhatsAppSettingsModal());
+  let waStatusPollTimer = window.__waHeaderStatusTimer || null;
+  if (waStatusPollTimer) {
+    clearInterval(waStatusPollTimer);
+    waStatusPollTimer = null;
+  }
+
+  async function refreshWhatsAppHeaderStatus() {
+    if (!btnWaSetup) return;
+    const dot = btnWaSetup.querySelector('#wa-header-dot');
+    const label = btnWaSetup.querySelector('#wa-header-label');
+    try {
+      const status = await api.getWhatsAppStatus();
+      if (!document.body.contains(btnWaSetup)) return;
+
+      if (status && status.is_ready) {
+        if (dot) {
+          dot.style.background = '#22C55E';
+          dot.style.boxShadow = '0 0 6px #22C55E';
+        }
+        if (label) label.textContent = 'WhatsApp Connected';
+        btnWaSetup.style.borderColor = '#86EFAC';
+        btnWaSetup.style.color = '#15803D';
+        btnWaSetup.title = status.connected_phone
+          ? `WhatsApp Connected (+${status.connected_phone})`
+          : 'WhatsApp Connected & Ready';
+      } else {
+        if (dot) {
+          dot.style.background = '#EF4444';
+          dot.style.boxShadow = '0 0 6px #EF4444';
+        }
+        if (label) label.textContent = 'WhatsApp Disconnected';
+        btnWaSetup.style.borderColor = '#FCA5A5';
+        btnWaSetup.style.color = '#B91C1C';
+        btnWaSetup.title = 'WhatsApp Disconnected — Click to scan QR & reconnect';
+      }
+    } catch (_) {
+      if (dot) {
+        dot.style.background = '#EF4444';
+        dot.style.boxShadow = 'none';
+      }
+      if (label) label.textContent = 'WhatsApp Offline';
+    }
+  }
+
+  if (btnWaSetup) {
+    btnWaSetup.addEventListener('click', () => {
+      openWhatsAppSettingsModal(() => refreshWhatsAppHeaderStatus());
+    });
+    refreshWhatsAppHeaderStatus();
+    window.__waHeaderStatusTimer = setInterval(() => {
+      if (!document.body.contains(btnWaSetup)) {
+        clearInterval(window.__waHeaderStatusTimer);
+        window.__waHeaderStatusTimer = null;
+        return;
+      }
+      refreshWhatsAppHeaderStatus();
+    }, 30000);
+  }
 
   if (btnReminders) {
     btnReminders.addEventListener('click', async () => {

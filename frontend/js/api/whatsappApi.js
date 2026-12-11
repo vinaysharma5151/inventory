@@ -19,6 +19,19 @@ export const whatsappApi = {
   },
 
   /**
+   * Fetches the live OpenWA QR code data URL when disconnected.
+   * @returns {Promise<{success: boolean, connected: boolean, status?: string, qr?: string|null, message?: string, error?: string}>}
+   */
+  async getWhatsAppQR() {
+    try {
+      const res = await request(`${API_BASE}/whatsapp/qr`);
+      return await res.json();
+    } catch (e) {
+      return { success: false, connected: false, error: e.message || 'Network error' };
+    }
+  },
+
+  /**
    * Saves OpenWA Gateway session ID.
    * @param {{session_id: string}} payload
    */

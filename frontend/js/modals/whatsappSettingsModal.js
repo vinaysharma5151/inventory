@@ -73,6 +73,26 @@ export async function openWhatsAppSettingsModal(onSaved) {
           </div>
         </div>
 
+        <!-- In-App QR Reconnect Box (shown automatically when disconnected) -->
+        <div id="wa-qr-reconnect-box" style="display: none; background: #FFFBEB; border: 1px solid #FDE68A; border-radius: 10px; padding: 14px 16px; text-align: center;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <strong style="font-size: 0.88rem; color: #92400E;">Scan QR to Reconnect WhatsApp</strong>
+            <button type="button" id="btn-wa-refresh-qr" class="btn btn-ghost btn-sm" style="padding: 2px 8px; font-size: 0.75rem; color: #92400E;">
+              ${renderIcon('refreshCw', { size: 12 })} Refresh QR
+            </button>
+          </div>
+          <p style="margin: 0 0 10px; font-size: 0.78rem; color: #78350F;">
+            Open WhatsApp on your phone → <strong>Linked Devices</strong> → <strong>Link a Device</strong>
+          </p>
+          <div style="display: inline-flex; align-items: center; justify-content: center; background: #FFFFFF; padding: 10px; border-radius: 10px; border: 1px solid #E5E7EB; min-width: 196px; min-height: 196px;">
+            <img id="wa-qr-image" alt="WhatsApp QR Code" style="display: none; width: 184px; height: 184px; object-fit: contain;" />
+            <span id="wa-qr-status-msg" style="font-size: 0.8rem; color: #6B7280; max-width: 180px;">Loading QR code...</span>
+          </div>
+          <p style="margin: 8px 0 0; font-size: 0.74rem; color: #92400E;">
+            Checking connection automatically every 3 seconds...
+          </p>
+        </div>
+
         <!-- Session ID Input -->
         <div>
           <label class="input-label" for="wa-session-id" style="display: block; font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted, #6B7280); margin-bottom: 4px;">
@@ -138,12 +158,93 @@ export async function openWhatsAppSettingsModal(onSaved) {
   const statusSession = modalEl.querySelector('#wa-status-session');
   const statusText = modalEl.querySelector('#wa-status-text');
   const btnRefreshStatus = modalEl.querySelector('#btn-wa-refresh-status');
+  const qrBox = modalEl.querySelector('#wa-qr-reconnect-box');
+  const qrImage = modalEl.querySelector('#wa-qr-image');
+  const qrStatusMsg = modalEl.querySelector('#wa-qr-status-msg');
+  const btnRefreshQr = modalEl.querySelector('#btn-wa-refresh-qr');
   const testPhoneInput = modalEl.querySelector('#wa-test-phone');
   const btnTest = modalEl.querySelector('#btn-wa-test');
   const testResultBox = modalEl.querySelector('#wa-test-result');
   const btnSave = modalEl.querySelector('#btn-wa-settings-save');
   const btnCancel = modalEl.querySelector('#btn-wa-settings-cancel');
   const closeBtnTop = modalEl.querySelector('.modal-close-btn');
+
+  let statusPollTimer = null;
+  let qrRefreshTimer = null;
+
+  function stopReconnectPolling() {
+    if (statusPollTimer) {
+      clearInterval(statusPollTimer);
+      statusPollTimer = null;
+    }
+    if (qrRefreshTimer) {
+      clearInterval(qrRefreshTimer);
+      qrRefreshTimer = null;
+    }
+  }
+
+  async function loadQrCode() {
+    if (!document.body.contains(modalEl)) return;
+    try {
+      const res = await api.getWhatsAppQR();
+      if (!document.body.contains(modalEl)) return;
+
+      if (res && res.connected) {
+        stopReconnectPolling();
+        qrBox.style.display = 'none';
+        const latest = await api.getWhatsAppStatus();
+        renderStatus(latest);
+        if (onSaved) onSaved(latest);
+        showToast('WhatsApp connected successfully!', 'success');
+        setTimeout(() => closeModal(), 900);
+        return;
+      }
+
+      if (res && res.success && res.qr) {
+        qrImage.src = res.qr;
+        qrImage.style.display = 'block';
+        qrStatusMsg.style.display = 'none';
+      } else {
+        qrImage.style.display = 'none';
+        qrStatusMsg.style.display = 'inline';
+        qrStatusMsg.textContent = res?.message || res?.error || 'Waiting for QR code...';
+      }
+    } catch (_) {
+      qrImage.style.display = 'none';
+      qrStatusMsg.style.display = 'inline';
+      qrStatusMsg.textContent = 'Unable to load QR code. Click Refresh QR.';
+    }
+  }
+
+  function startReconnectPolling() {
+    if (statusPollTimer) return;
+    loadQrCode();
+
+    qrRefreshTimer = setInterval(() => {
+      if (!document.body.contains(modalEl)) {
+        stopReconnectPolling();
+        return;
+      }
+      loadQrCode();
+    }, 18000);
+
+    statusPollTimer = setInterval(async () => {
+      if (!document.body.contains(modalEl)) {
+        stopReconnectPolling();
+        return;
+      }
+      try {
+        const status = await api.getWhatsAppStatus();
+        if (status && status.is_ready) {
+          stopReconnectPolling();
+          renderStatus(status);
+          if (onSaved) onSaved(status);
+          showToast('WhatsApp connected successfully!', 'success');
+          setTimeout(() => closeModal(), 900);
+        }
+      } catch (_) {}
+    }, 3000);
+  }
 
   // Render Status
   function renderStatus(status) {
@@ -154,14 +255,18 @@ export async function openWhatsAppSettingsModal(onSaved) {
       statusDot.style.boxShadow = '0 0 6px #22C55E';
       statusTitle.style.color = '#15803D';
       statusTitle.textContent = '● WhatsApp Connected & Ready';
+      qrBox.style.display = 'none';
+      stopReconnectPolling();
     } else if (status && status.session_id) {
       statusBox.style.background = '#FFFBEB';
       statusBox.style.borderColor = '#FDE68A';
       statusDot.style.background = '#F59E0B';
       statusDot.style.boxShadow = '0 0 6px #F59E0B';
       statusTitle.style.color = '#B45309';
-      const detail = status.session_status === 'not_found' ? 'Session Not Found' : (status.session_status || 'Connecting');
-      statusTitle.textContent = `● Gateway Reachable (${detail})`;
+      const detail = status.session_status === 'not_found' ? 'Session Not Found' : (status.session_status || 'Disconnected');
+      statusTitle.textContent = `● WhatsApp Disconnected (${detail})`;
+      qrBox.style.display = 'block';
+      startReconnectPolling();
     } else {
       statusBox.style.background = '#FEF2F2';
       statusBox.style.borderColor = '#FECACA';
@@ -169,6 +274,8 @@ export async function openWhatsAppSettingsModal(onSaved) {
       statusDot.style.boxShadow = '0 0 6px #EF4444';
       statusTitle.style.color = '#B91C1C';
       statusTitle.textContent = '● Session ID Not Configured';
+      qrBox.style.display = 'none';
+      stopReconnectPolling();
     }
 
     statusPhone.textContent = status?.connected_phone ? `+${status.connected_phone}` : 'Not connected';
@@ -301,7 +408,17 @@ export async function openWhatsAppSettingsModal(onSaved) {
     }
   });
 
-  const doClose = () => closeModal();
+  btnRefreshQr.addEventListener('click', () => {
+    qrImage.style.display = 'none';
+    qrStatusMsg.style.display = 'inline';
+    qrStatusMsg.textContent = 'Refreshing QR code...';
+    loadQrCode();
+  });
+
+  const doClose = () => {
+    stopReconnectPolling();
+    closeModal();
+  };
   btnCancel.addEventListener('click', doClose);
   closeBtnTop.addEventListener('click', doClose);
 
