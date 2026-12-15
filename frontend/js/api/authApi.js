@@ -20,13 +20,13 @@ export const authApi = {
   },
 
   /**
-   * Completes one-time first run setup (verifies password, sets studio name, optionally saves logo).
+   * Completes one-time first run setup (sets studio name, optionally saves logo).
    * @param {string} shop_name - Studio name
-   * @param {string} password - Setup password (must match 'open it')
+   * @param {string} [password] - Unused legacy parameter
    * @param {File|null} [logoFile] - Optional logo image file
    * @returns {Promise<{success: boolean, shop_name: string, logo_url: string, is_completed: boolean}>}
    */
-  async completeSetup(shop_name, password, logoFile = null) {
+  async completeSetup(shop_name, password = '', logoFile = null) {
     const formData = new FormData();
     formData.append('shop_name', shop_name);
     formData.append('password', password);

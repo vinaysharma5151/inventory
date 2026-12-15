@@ -36,6 +36,7 @@ from backend.services.backup_service import update_inventory_csv_backup
 from backend.services.export_service import generate_inventory_csv_response
 from backend.services.image_service import save_article_image
 from backend.sse import broadcast
+from backend.services.owner_dashboard import trigger_background_sync
 
 router = APIRouter()
 
@@ -359,6 +360,7 @@ async def create_article(
     )
 
     await broadcast("NEW_ARTICLE", article)
+    trigger_background_sync()
 
     # Auto-dispatch WhatsApp booking confirmation with photo to customer
     wa_dispatch = None
@@ -500,6 +502,7 @@ async def update_article(
     )
 
     await broadcast("UPDATE_ARTICLE", updated)
+    trigger_background_sync()
     return {"success": True, "article": updated}
 
 
@@ -652,6 +655,7 @@ async def clear_dues(
     )
 
     await broadcast("UPDATE_ARTICLE", updated)
+    trigger_background_sync()
 
     return {
         "success": True,
@@ -713,6 +717,7 @@ async def pickup_article(
     )
 
     await broadcast("UPDATE_ARTICLE", updated)
+    trigger_background_sync()
 
     return {
         "success": True,
@@ -759,6 +764,7 @@ async def return_article(
 
     # 3. Notify real-time SSE clients to remove the article card
     await broadcast("DELETE_ARTICLE", {"id": article_id})
+    trigger_background_sync()
 
     return {
         "success": True,
@@ -800,6 +806,7 @@ async def delete_article(
     )
 
     await broadcast("DELETE_ARTICLE", {"id": article_id})
+    trigger_background_sync()
     return {"success": True, "message": "Article deleted successfully."}
 
 

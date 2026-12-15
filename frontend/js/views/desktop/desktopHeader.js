@@ -13,6 +13,7 @@ import { openAddArticleModal } from '../../modals/addArticleModal.js';
 import { openQrPairingModal } from '../../modals/qrPairingModal.js';
 import { openShopNameModal } from '../../modals/shopNameModal.js';
 import { openWhatsAppSettingsModal } from '../../modals/whatsappSettingsModal.js';
+import { openOwnerSyncModal } from '../../modals/ownerSyncModal.js';
 
 function escapeHtml(str) {
   if (!str) return '';
@@ -76,6 +77,10 @@ export function renderHeaderHTML(shopName, currentUser, logoUrl = null, shopTagl
             ${renderIcon('database', { size: 15 })} Backup
           </button>
 
+          <button type="button" id="btn-owner-sync" class="btn btn-outline btn-sm" title="Set Owner Dashboard password &amp; sync shop data">
+            ${renderIcon('lock', { size: 15 })} Owner Password
+          </button>
+
           <button type="button" id="btn-add-garment" class="btn btn-gold btn-sm">
             ${renderIcon('plus', { size: 15 })} Add Garment
           </button>
@@ -98,6 +103,10 @@ export function bindHeaderEvents(containerEl, callbacks) {
   const btnWaSetup = containerEl.querySelector('#btn-wa-header-setup');
   const btnReminders = containerEl.querySelector('#btn-send-reminders-header');
   const btnBackup = containerEl.querySelector('#btn-backup') || containerEl.querySelector('#btn-export-csv');
+  const btnOwnerSync = containerEl.querySelector('#btn-owner-sync');
+  if (btnOwnerSync) {
+    btnOwnerSync.addEventListener('click', openOwnerSyncModal);
+  }
   const btnAdd = containerEl.querySelector('#btn-add-garment');
   const btnLogout = containerEl.querySelector('#btn-logout');
 

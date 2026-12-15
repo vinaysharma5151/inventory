@@ -129,8 +129,6 @@ export function renderFirstRunGatekeeper(container, { currentName = '', currentL
             <div class="progress-dot done" id="pdot-1"></div>
             <div style="height:1px;width:32px;background:rgba(212,160,23,0.2);"></div>
             <div class="progress-dot" id="pdot-2"></div>
-            <div style="height:1px;width:32px;background:rgba(212,160,23,0.2);"></div>
-            <div class="progress-dot" id="pdot-3"></div>
           </div>
         </div>
 
@@ -206,64 +204,15 @@ export function renderFirstRunGatekeeper(container, { currentName = '', currentL
               </div>
             </div>
 
-            <div id="step2-error" style="display:none;background:rgba(220,38,38,0.15);border:1px solid rgba(220,38,38,0.4);border-radius:8px;padding:10px 14px;font-size:13px;color:#FCA5A5;margin-bottom:14px;">
-              Please enter your shop name to continue.
-            </div>
-
-            <div style="display:flex;flex-direction:column;gap:8px;">
-              <button class="setup-btn-gold" id="step2-next-btn" type="button">
-                Continue →
-              </button>
-              <button class="setup-btn-ghost" id="step2-back-btn" type="button">
-                ← Back
-              </button>
-            </div>
-          </div>
-
-          <!-- ===== STEP 3: PASSWORD ===== -->
-          <div class="setup-step" id="step-3">
-            <!-- Logo + Name preview -->
-            <div style="display:flex;align-items:center;gap:14px;margin-bottom:22px;padding:14px;background:rgba(212,160,23,0.06);border:1px solid rgba(212,160,23,0.18);border-radius:12px;">
-              <img id="confirm-logo" src="" alt="Logo" style="width:48px;height:48px;border-radius:10px;object-fit:contain;background:#fff;padding:4px;" />
-              <div>
-                <div style="font-size:12px;font-weight:700;color:rgba(245,230,200,0.5);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:2px;">Your Store</div>
-                <div id="confirm-shop-name" style="font-size:16px;font-weight:800;color:#F5E6C8;"></div>
-              </div>
-            </div>
-
-            <div style="margin-bottom:20px;">
-              <h2 style="margin:0 0 6px;font-size:16px;font-weight:700;color:#F5E6C8;">Enter Setup Password</h2>
-              <p style="margin:0;font-size:13px;color:rgba(245,230,200,0.55);line-height:1.5;">
-                Enter the one-time unlock password to initialize your store.
-              </p>
-            </div>
-
-            <div style="margin-bottom:16px;">
-              <label style="display:block;font-size:12px;font-weight:700;color:rgba(245,230,200,0.7);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:8px;">
-                Setup Password *
-              </label>
-              <input
-                type="password"
-                id="gate-password"
-                class="setup-input"
-                placeholder="Enter password to unlock"
-                required
-                autocomplete="current-password"
-              />
-              <div style="font-size:11.5px;color:rgba(245,230,200,0.35);margin-top:6px;">
-                Hint: <strong style="color:rgba(212,160,23,0.7);">open it</strong>
-              </div>
-            </div>
-
             <div id="gatekeeper-error" style="display:none;background:rgba(220,38,38,0.15);border:1px solid rgba(220,38,38,0.4);border-radius:8px;padding:10px 14px;font-size:13px;color:#FCA5A5;margin-bottom:14px;">
-              <span id="gatekeeper-error-text">Incorrect password. Enter "open it" to unlock.</span>
+              <span id="gatekeeper-error-text">Please enter your shop name to continue.</span>
             </div>
 
             <div style="display:flex;flex-direction:column;gap:8px;">
               <button class="setup-btn-gold" id="gate-submit-btn" type="button">
-                ✨ Unlock &amp; Open My Store
+                ✨ Open My Store
               </button>
-              <button class="setup-btn-ghost" id="step3-back-btn" type="button">
+              <button class="setup-btn-ghost" id="step2-back-btn" type="button">
                 ← Back
               </button>
             </div>
@@ -290,22 +239,14 @@ export function renderFirstRunGatekeeper(container, { currentName = '', currentL
   const step1SkipBtn    = container.querySelector('#step1-skip-btn');
 
   const shopNameInput   = container.querySelector('#gate-shop-name');
-  const step2NextBtn    = container.querySelector('#step2-next-btn');
   const step2BackBtn    = container.querySelector('#step2-back-btn');
-  const step2Error      = container.querySelector('#step2-error');
-
-  const confirmLogo     = container.querySelector('#confirm-logo');
-  const confirmName     = container.querySelector('#confirm-shop-name');
-  const passwordInput   = container.querySelector('#gate-password');
   const submitBtn       = container.querySelector('#gate-submit-btn');
-  const step3BackBtn    = container.querySelector('#step3-back-btn');
   const errorBox        = container.querySelector('#gatekeeper-error');
   const errorText       = container.querySelector('#gatekeeper-error-text');
 
   const dots = [
     container.querySelector('#pdot-1'),
     container.querySelector('#pdot-2'),
-    container.querySelector('#pdot-3'),
   ];
 
   let currentStep = 1;
@@ -318,12 +259,6 @@ export function renderFirstRunGatekeeper(container, { currentName = '', currentL
     dots.forEach((d, i) => d.classList.toggle('done', i < n));
     currentStep = n;
 
-    if (n === 3) {
-      // Fill confirm panel
-      confirmLogo.src = previewUrl || currentLogoUrl;
-      confirmName.textContent = shopNameInput.value.trim() || 'Bhavi';
-      setTimeout(() => passwordInput?.focus(), 120);
-    }
     if (n === 2) {
       setTimeout(() => shopNameInput?.focus(), 120);
     }
@@ -365,29 +300,18 @@ export function renderFirstRunGatekeeper(container, { currentName = '', currentL
   step1NextBtn.addEventListener('click', () => goToStep(2));
   step1SkipBtn.addEventListener('click', () => { selectedLogoFile = null; previewUrl = null; goToStep(2); });
 
-  // ── Step 2 actions ──
-  step2NextBtn.addEventListener('click', () => {
-    const name = shopNameInput.value.trim();
-    if (!name) { step2Error.style.display = 'block'; shopNameInput.focus(); return; }
-    step2Error.style.display = 'none';
-    goToStep(3);
-  });
+  // ── Step 2 back & final submit ──
   step2BackBtn.addEventListener('click', () => goToStep(1));
 
-  // ── Step 3 back ──
-  step3BackBtn.addEventListener('click', () => goToStep(2));
-
-  // ── Final submit ──
   submitBtn.addEventListener('click', async () => {
-    const shopName = shopNameInput.value.trim() || 'Bhavi';
-    const password = passwordInput.value.trim();
+    const shopName = shopNameInput.value.trim();
 
     errorBox.style.display = 'none';
 
-    if (!password) {
-      errorText.textContent = 'Please enter the setup password to unlock.';
+    if (!shopName) {
+      errorText.textContent = 'Please enter your shop name to continue.';
       errorBox.style.display = 'block';
-      passwordInput.focus();
+      shopNameInput.focus();
       return;
     }
 
@@ -395,35 +319,30 @@ export function renderFirstRunGatekeeper(container, { currentName = '', currentL
     submitBtn.innerHTML = `<span style="display:inline-block;width:16px;height:16px;border:2.5px solid rgba(26,3,8,0.3);border-top-color:#1a0308;border-radius:50%;animation:studioSpin .7s linear infinite;vertical-align:middle;"></span>&nbsp; Saving…`;
 
     try {
-      const res = await api.completeSetup(shopName, password, selectedLogoFile);
+      const res = await api.completeSetup(shopName, '', selectedLogoFile);
       const configuredName = res.shop_name || shopName;
       const configuredLogo = res.logo_url || previewUrl || currentLogoUrl;
 
       localStorage.setItem('app_shop_name', configuredName);
       localStorage.setItem('app_logo_url', configuredLogo);
 
-      showToast(`✨ Store unlocked! Welcome to ${configuredName}.`, 'success');
+      showToast(`✨ Store initialized! Welcome to ${configuredName}.`, 'success');
 
       if (onUnlock) {
         onUnlock(configuredName, configuredLogo);
       }
     } catch (err) {
       submitBtn.disabled = false;
-      submitBtn.innerHTML = '✨ Unlock &amp; Open My Store';
-      errorText.textContent = err.message || "Incorrect password. Enter 'open it' to unlock.";
+      submitBtn.innerHTML = '✨ Open My Store';
+      errorText.textContent = err.message || 'Could not save store setup. Please try again.';
       errorBox.style.display = 'block';
-      passwordInput.value = '';
-      passwordInput.focus();
     }
   });
 
-  // Allow Enter key on password field
-  passwordInput.addEventListener('keydown', (e) => {
+  // Allow Enter key on shop name field
+  shopNameInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') submitBtn.click();
   });
-
-  // Set confirm logo placeholder immediately
-  confirmLogo.src = currentLogoUrl;
 }
 
 

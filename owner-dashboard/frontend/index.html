@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>Owner Dashboard</title>
+  <link rel="stylesheet" href="/static/styles.css?v=4" />
+</head>
+<body>
+  <!-- Login View -->
+  <main id="login-view" class="auth-wrapper">
+    <section class="card auth-card">
+      <div class="auth-brand">
+        <div class="brand-logo-icon">
+          <img src="/static/logo.png" alt="Logo" class="brand-logo-img" />
+        </div>
+        <div>
+          <div class="brand-pill">OWNER PORTAL</div>
+          <h1 class="font-serif auth-title">Owner Login</h1>
+        </div>
+      </div>
+      <form id="login-form" class="stack">
+        <label class="field">
+          <span class="input-label">Shop Name</span>
+          <input type="text" id="login-username" class="input-field" placeholder="Enter your shop name" autocomplete="username" required />
+        </label>
+        <label class="field">
+          <span class="input-label">Password</span>
+          <input type="password" id="login-password" class="input-field" autocomplete="current-password" required />
+        </label>
+        <p id="login-error" class="error-text hidden"></p>
+        <button type="submit" class="btn btn-gold" style="width:100%;">Sign In</button>
+      </form>
+    </section>
+  </main>
+
+  <!-- Single-Page Phone-First Owner View -->
+  <div id="dashboard-view" class="phone-shell hidden">
+    <header class="dashboard-header">
+      <div class="header-inner">
+        <div class="brand-badge-group">
+          <div class="brand-logo-icon">
+            <img src="/static/logo.png" alt="Logo" class="brand-logo-img" />
+          </div>
+          <div>
+            <h1 class="brand-main-title font-serif" id="shop-name-heading">Owner Dashboard</h1>
+            <div class="sync-row">
+              <span class="live-pulse-dot"></span>
+              <span id="sync-status" class="sync-text">Waiting for sync...</span>
+            </div>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button type="button" class="btn btn-outline btn-sm" id="refresh-btn">Refresh</button>
+          <button type="button" class="btn btn-gold btn-sm" id="logout-btn">Logout</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="phone-content">
+      <!-- 4 Key Owner Numbers -->
+      <section class="kpi-grid">
+        <div class="kpi-card kpi-paid">
+          <span class="kpi-label">Cash Collected</span>
+          <span class="kpi-val font-mono text-success" id="kpi-cash">₹0</span>
+        </div>
+        <div class="kpi-card kpi-due">
+          <span class="kpi-label">Balance Due</span>
+          <span class="kpi-val font-mono text-danger" id="kpi-due">₹0</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Today Pickups</span>
+          <span class="kpi-val font-mono" id="kpi-pickups">0</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Today Returns</span>
+          <span class="kpi-val font-mono" id="kpi-returns">0</span>
+        </div>
+      </section>
+
+      <div class="total-strip" id="total-strip">
+        Total Booking Value: <strong id="kpi-total">₹0</strong> · Active: <strong id="kpi-active">0</strong>
+      </div>
+
+      <!-- Simple Search & 4 Phone Filter Pills -->
+      <section class="filter-bar">
+        <input
+          type="search"
+          id="search-input"
+          class="input-field"
+          placeholder="Search #ID, customer, or phone..."
+        />
+        <div class="pill-row">
+          <button type="button" class="filter-chip active" data-filter="all">All</button>
+          <button type="button" class="filter-chip" data-filter="due">Balance Due</button>
+          <button type="button" class="filter-chip" data-filter="today_pickup">Today Pickup</button>
+          <button type="button" class="filter-chip" data-filter="overdue">
+            Overdue <span id="overdue-badge" class="overdue-badge hidden">0</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Clean Phone List -->
+      <section id="bookings-list" class="bookings-list"></section>
+      <p id="bookings-empty" class="muted empty-state hidden">No bookings to show.</p>
+    </main>
+  </div>
+
+  <script src="/static/app.js?v=4" defer></script>
+</body>
+</html>

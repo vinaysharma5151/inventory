@@ -158,6 +158,15 @@ class App {
       await this.loadArticles();
     }
 
+    // Keep the software splash screen visible for at least 3 seconds total
+    if (!this._splashCompleted && window.__SPLASH_START__) {
+      this._splashCompleted = true;
+      const remaining = Math.max(0, 3000 - (Date.now() - window.__SPLASH_START__));
+      if (remaining > 0) {
+        await new Promise((resolve) => setTimeout(resolve, remaining));
+      }
+    }
+
     // 2. Mount active view
     this.mountView();
 

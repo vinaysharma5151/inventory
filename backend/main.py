@@ -24,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 
 from backend.config import APP_VERSION, FRONTEND_DIR, LOGS_DIR, UPLOADS_DIR
 from backend.database import init_db
-from backend.routes import articles, auth, salesmen, system, whatsapp
+from backend.routes import articles, auth, owner_sync, salesmen, system, whatsapp
 
 # ---------------------------------------------------------------------------
 # Secure Rotating File Logger
@@ -94,6 +94,8 @@ def _run_startup_backup() -> None:
             )
         else:
             logger.warning(f"[BACKUP] Startup backup notice: {csv_res.get('message')}")
+        from backend.services.owner_dashboard import trigger_background_sync
+        trigger_background_sync()
     except Exception as e:
         logger.warning(f"[BACKUP] Startup backup failed (isolated): {e}")
 
@@ -102,12 +104,14 @@ def _run_startup_backup() -> None:
 async def lifespan(app: FastAPI):
     logger.info("Initializing database and application services...")
     init_db()
-    await asyncio.to_thread(_run_startup_backup)
+    backup_task = asyncio.create_task(asyncio.to_thread(_run_startup_backup))
     scheduler_task = asyncio.create_task(_reminder_scheduler_loop())
     logger.info("Application ready.")
     try:
         yield
     finally:
+        if not backup_task.done():
+            backup_task.cancel()
         scheduler_task.cancel()
 
 
@@ -211,6 +215,7 @@ app.include_router(articles.router, prefix="/api")
 app.include_router(salesmen.router, prefix="/api")
 app.include_router(system.router,   prefix="/api")
 app.include_router(whatsapp.router, prefix="/api")
+app.include_router(owner_sync.router, prefix="/api")
 
 # ---------------------------------------------------------------------------
 # Frontend SPA Fallback (No Node.js or Vite required at runtime)

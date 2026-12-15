@@ -14,6 +14,8 @@ from pathlib import Path
 # Central License Checker & Subscription API Configuration
 # ---------------------------------------------------------------------------
 LICENSE_API_BASE = os.getenv("LICENSE_API_BASE", "https://darshan-seq.onrender.com").rstrip("/")
+OWNER_DASHBOARD_URL = os.getenv("OWNER_DASHBOARD_URL", "https://owner.ajjidihatti.com").rstrip("/")
+DEFAULT_OWNER_PASSWORD = os.getenv("DEFAULT_OWNER_PASSWORD", "owner123")
 _raw_shop_id = os.getenv("SHOP_ID", "").strip()
 SHOP_ID = int(_raw_shop_id) if _raw_shop_id and _raw_shop_id.isdigit() else None
 SHOP_NAME = os.getenv("SHOP_NAME", "").strip()
@@ -44,7 +46,7 @@ else:
 APP_ENV = "prod"
 IS_DEV = False
 
-APP_VERSION = "2.4.3"
+APP_VERSION = "2.4.6"
 DB_PATH = DATA_DIR / "lehenga_inventory.sqlite"
 UPLOADS_DIR = DATA_DIR / "uploads"
 LOGS_DIR = DATA_DIR / "logs"
@@ -63,36 +65,24 @@ def get_local_ip() -> str:
     """Best-effort local network IP for mobile connections (offline & online LAN)."""
     import socket
 
-    # 1. Try external connection test (works when internet is active)
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.settimeout(0.5)
-        s.connect(("8.8.8.8", 80))
-        ip = s.getsockname()[0]
-        s.close()
-        if ip and not ip.startswith("127."):
-            return ip
-    except Exception:
-        pass
+    # 1. Fast UDP socket probes (no actual packets sent; short timeout avoids offline stalls)
+    for target in (("8.8.8.8", 80), ("192.168.1.1", 80)):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.settimeout(0.15)
+                s.connect(target)
+                ip = s.getsockname()[0]
+                if ip and not ip.startswith("127.") and not ip.startswith("169.254."):
+                    return ip
+        except Exception:
+            pass
 
-    # 2. Try inspecting local network interfaces via hostname (works on offline routers)
+    # 2. Fallback: inspect local network interfaces via hostname (only if UDP probes failed)
     try:
         hostname = socket.gethostname()
         for ip in socket.gethostbyname_ex(hostname)[2]:
             if not ip.startswith("127.") and not ip.startswith("169.254."):
                 return ip
-    except Exception:
-        pass
-
-    # 3. Fallback attempt connecting to default LAN gateway
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.settimeout(0.5)
-        s.connect(("192.168.1.1", 80))
-        ip = s.getsockname()[0]
-        s.close()
-        if ip and not ip.startswith("127."):
-            return ip
     except Exception:
         pass
 

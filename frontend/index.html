@@ -36,6 +36,10 @@
     @keyframes studioSpin {
       to { transform: rotate(360deg); }
     }
+    @keyframes studioShimmer {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(220%); }
+    }
   </style>
   <script>
     // Failsafe error display for mobile phones
@@ -50,12 +54,21 @@
 </head>
 <body>
   <div id="app-root">
-    <!-- Immediate Preloader (eliminates blank white screens) -->
-    <div id="initial-preloader" style="min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #FFFDF9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #4A0E17;">
-      <div style="width: 60px; height: 60px; border: 3px solid #EEDFC6; border-top-color: #9E7B3B; border-radius: 50%; animation: studioSpin 0.75s linear infinite;"></div>
-      <div style="margin-top: 18px; font-weight: 600; font-size: 13px; letter-spacing: 0.05em; text-transform: uppercase; color: #8C6A2A;">Loading...</div>
+    <!-- Immediate Branded Preloader (eliminates blank white screens) -->
+    <div id="initial-preloader" style="min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; background: radial-gradient(circle at center, #FFFDF9 0%, #FBF5EA 100%); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #4A0E17; text-align: center;">
+      <div style="width: 88px; height: 88px; border-radius: 22px; padding: 6px; background: #FFFFFF; border: 1.5px solid #E6D2AD; box-shadow: 0 10px 28px rgba(74, 14, 23, 0.08); display: flex; align-items: center; justify-content: center; animation: studioPulse 2.2s ease-in-out infinite;">
+        <img src="/assets/icon-192.png?v=20261107c" alt="App Logo" style="width: 100%; height: 100%; object-fit: contain; border-radius: 16px;" />
+      </div>
+      <h1 id="preloader-shop-name" style="margin: 22px 0 8px; font-family: 'Palatino Linotype', 'Book Antiqua', Palatino, 'Bodoni MT', Didot, Georgia, serif; font-size: 32px; font-weight: 600; letter-spacing: 0.24em; text-transform: uppercase; color: #4A0E17; text-shadow: 0 1px 0 rgba(158, 123, 59, 0.22);">Bhavi</h1>
+      <div style="font-family: 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif; font-style: italic; font-size: 13.5px; font-weight: 400; letter-spacing: 0.06em; color: #8C6A2A;">Working for creating an impact in society</div>
+      <div style="margin-top: 22px; width: 160px; height: 3px; background: #EEDFC6; border-radius: 999px; overflow: hidden;">
+        <div style="width: 45%; height: 100%; background: linear-gradient(90deg, transparent, #9E7B3B, transparent); border-radius: 999px; animation: studioShimmer 1.15s ease-in-out infinite;"></div>
+      </div>
     </div>
   </div>
-  <script type="module" src="/js/app.js?v=2.4.4"></script>
+  <script>
+    window.__SPLASH_START__ = Date.now();
+  </script>
+  <script type="module" src="/js/app.js?v=2.4.5"></script>
 </body>
 </html>

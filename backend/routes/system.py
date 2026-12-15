@@ -42,7 +42,6 @@ from backend.services.qr_service import generate_qr_data_url
 router = APIRouter()
 
 PORT = 8000  # Default FastAPI server port
-SETUP_PASSWORD = "open it"
 
 
 # ---------------------------------------------------------------------------
@@ -324,6 +323,9 @@ async def update_branding(
         },
     })
 
+    from backend.services.owner_dashboard import trigger_background_sync
+    trigger_background_sync()
+
     return {
         "success": True,
         "shop_name": final_name,
@@ -334,7 +336,7 @@ async def update_branding(
 
 @router.post("/setup")
 async def complete_first_run_setup(request: Request):
-    """Complete one-time first-run setup from the frontend after verifying password."""
+    """Complete one-time first-run setup from the frontend."""
     import base64
     import re as _re
     from backend.config import UPLOADS_DIR
@@ -343,22 +345,14 @@ async def complete_first_run_setup(request: Request):
     content_type = request.headers.get("content-type", "")
     if "multipart/form-data" in content_type:
         form = await request.form()
-        password = (form.get("password") or "").strip()
         raw_name = (form.get("shop_name") or "").strip()
         logo_file = form.get("logo")
         logo_b64 = None
     else:
         payload = await request.json()
-        password = (payload.get("password") or "").strip()
         raw_name = (payload.get("shop_name") or "").strip()
         logo_b64 = payload.get("logo_base64")  # Optional base64 data URI or raw base64
         logo_file = None
-
-    if password != SETUP_PASSWORD:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect setup password. Please enter 'open it' to unlock and initialize the studio.",
-        )
 
     db = get_db()
     db.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)")
@@ -423,6 +417,9 @@ async def complete_first_run_setup(request: Request):
             "first_time_setup_completed": "true",
         },
     })
+
+    from backend.services.owner_dashboard import trigger_background_sync
+    trigger_background_sync()
 
     return {
         "success": True,
