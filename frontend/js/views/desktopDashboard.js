@@ -14,8 +14,7 @@ import { openQrPairingModal } from '../modals/qrPairingModal.js';
 import { renderHeaderHTML, bindHeaderEvents } from './desktop/desktopHeader.js?v=12';
 import { filterArticles, getTodayISO } from './desktop/desktopFilters.js?v=10';
 import { createArticleCard } from './desktop/articleCard.js?v=15';
-
-const formatINR = (val) => Number(val || 0).toLocaleString('en-IN');
+import { formatINR } from '../utils.js';
 
 export function createDesktopDashboard(containerEl, state) {
   let articles = state.articles || [];
@@ -116,13 +115,16 @@ export function createDesktopDashboard(containerEl, state) {
 
           <!-- 3-Stage Workflow Chips Row -->
           <div class="filter-chips-row stage-chips-row">
-            <div class="chips-group" id="stage-chips-container">
+            <div class="chips-group stage-chips-group" id="stage-chips-container">
               <span class="chips-label">Showroom Stage:</span>
               <button type="button" class="filter-chip active" data-stage="all">All Stages</button>
               <button type="button" class="filter-chip stage-chip-booked" data-stage="booked" title="Stage 1: Article booked with advance amount given">📌 1. Booked (Advance)</button>
               <button type="button" class="filter-chip stage-chip-picked" data-stage="picked_up" title="Stage 2: Customer picked up article & paid all amount">🛍️ 2. Picked Up (Taken)</button>
               <button type="button" class="filter-chip stage-chip-returned" data-stage="returned" title="Stage 3: Customer returned article back to shop">✅ 3. Returned (Back in Shop)</button>
-              <button type="button" class="filter-chip stage-chip-not-returned" data-stage="not_returned" title="Articles with scheduled return date arrived or passed that have not been returned">⚠️ Not Returned on Date <span class="not-returned-count-badge" id="not-returned-badge" style="display: none;">0</span></button>
+              <div class="stage-alert-chips">
+                <button type="button" class="filter-chip stage-chip-not-picked-up" data-stage="not_picked_up" title="Articles with scheduled pickup date arrived or passed that have not been picked up">⏳ Not Picked Up <span class="not-returned-count-badge not-picked-up-count-badge" id="not-picked-up-badge" style="display: none;">0</span></button>
+                <button type="button" class="filter-chip stage-chip-not-returned" data-stage="not_returned" title="Articles with scheduled return date arrived or passed that have not been returned">⚠️ Not Returned on Date <span class="not-returned-count-badge" id="not-returned-badge" style="display: none;">0</span></button>
+              </div>
             </div>
           </div>
 
@@ -326,20 +328,39 @@ export function createDesktopDashboard(containerEl, state) {
     if (elLeft) elLeft.textContent = `₹${formatINR(paymentLeft)}`;
   };
 
-  // Live Counter for unreturned articles past or on return date
+  // Live Counters for unpicked-up and unreturned articles past or on scheduled date (single O(N) pass)
   const updateNotReturnedBadge = () => {
     const today = getTodayISO(0);
-    const overdueCount = articles.filter((item) => {
+    let overdueReturnCount = 0;
+    let overduePickupCount = 0;
+    for (let i = 0; i < articles.length; i++) {
+      const item = articles[i];
       const st = (item.status || 'booked').toLowerCase();
-      return st !== 'returned' && Boolean(item.return_date && item.return_date.trim() <= today);
-    }).length;
-    const badge = containerEl.querySelector('#not-returned-badge');
-    if (badge) {
-      if (overdueCount > 0) {
-        badge.textContent = overdueCount;
-        badge.style.display = 'inline-flex';
+      const rd = item.return_date ? item.return_date.trim() : '';
+      const pd = item.pickup_date ? item.pickup_date.trim() : '';
+      if (st !== 'returned' && rd && rd <= today) {
+        overdueReturnCount++;
+      }
+      if (st === 'booked' && pd && pd <= today) {
+        overduePickupCount++;
+      }
+    }
+    const retBadge = containerEl.querySelector('#not-returned-badge');
+    if (retBadge) {
+      if (overdueReturnCount > 0) {
+        retBadge.textContent = overdueReturnCount;
+        retBadge.style.display = 'inline-flex';
       } else {
-        badge.style.display = 'none';
+        retBadge.style.display = 'none';
+      }
+    }
+    const pickBadge = containerEl.querySelector('#not-picked-up-badge');
+    if (pickBadge) {
+      if (overduePickupCount > 0) {
+        pickBadge.textContent = overduePickupCount;
+        pickBadge.style.display = 'inline-flex';
+      } else {
+        pickBadge.style.display = 'none';
       }
     }
   };
@@ -353,16 +374,24 @@ export function createDesktopDashboard(containerEl, state) {
     if (filteredList.length === 0) {
       gridContainer.className = '';
       const isNotReturnedFilter = filterState.stageFilter === 'not_returned' || filterState.stageFilter === 'overdue';
+      const isNotPickedUpFilter = filterState.stageFilter === 'not_picked_up';
+      const emptyIcon = (isNotReturnedFilter || isNotPickedUpFilter) ? '✅' : '👗';
+      const emptyTitle = isNotReturnedFilter
+        ? 'No Overdue Returns'
+        : (isNotPickedUpFilter ? 'No Pending Pickups' : 'No Lehengas Found');
+      const emptySub = isNotReturnedFilter
+        ? 'Great! All garments have been returned back on time, or have scheduled return dates in the future.'
+        : (isNotPickedUpFilter
+          ? 'Great! All scheduled pickups for today or earlier have been picked up.'
+          : (articles.length === 0
+            ? 'Scan the QR code with a studio phone to photograph and register new bookings!'
+            : 'No articles match your current search, date, or filter criteria.'));
       gridContainer.innerHTML = `
         <div class="empty-catalog-card">
-          <div class="empty-icon">${isNotReturnedFilter ? '✅' : '👗'}</div>
-          <h3 class="empty-title">${isNotReturnedFilter ? 'No Overdue Returns' : 'No Lehengas Found'}</h3>
+          <div class="empty-icon">${emptyIcon}</div>
+          <h3 class="empty-title">${emptyTitle}</h3>
           <p class="empty-sub">
-            ${isNotReturnedFilter
-              ? 'Great! All garments have been returned back on time, or have scheduled return dates in the future.'
-              : (articles.length === 0
-                ? 'Scan the QR code with a studio phone to photograph and register new bookings!'
-                : 'No articles match your current search, date, or filter criteria.')}
+            ${emptySub}
           </p>
           <div style="display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap;">
             <button type="button" id="btn-empty-qr" class="btn btn-gold btn-sm">
@@ -388,7 +417,9 @@ export function createDesktopDashboard(containerEl, state) {
     gridContainer.className = 'articles-cards-grid';
     gridContainer.innerHTML = '';
 
-    filteredList.forEach((item) => {
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < filteredList.length; i++) {
+      const item = filteredList[i];
       const card = createArticleCard(item, {
         shopName,
         currentUser,
@@ -401,8 +432,9 @@ export function createDesktopDashboard(containerEl, state) {
           renderGrid();
         }
       });
-      gridContainer.appendChild(card);
-    });
+      frag.appendChild(card);
+    }
+    gridContainer.appendChild(frag);
   };
 
   // Toggle Details of Amount & Items
@@ -428,10 +460,12 @@ export function createDesktopDashboard(containerEl, state) {
     });
   }
 
-  // Wire Filter Events
+  // Wire Filter Events (debounced search for lag-free typing)
+  let _searchDebounceTimer = null;
   searchInput.addEventListener('input', (e) => {
     filterState.searchQuery = e.target.value;
-    renderGrid();
+    clearTimeout(_searchDebounceTimer);
+    _searchDebounceTimer = setTimeout(renderGrid, 100);
   });
 
   stageChips.forEach((btn) => {
@@ -640,6 +674,9 @@ export function createDesktopDashboard(containerEl, state) {
         const label = syncEl.querySelector('span:not(.live-pulse-dot)');
         if (label) label.textContent = 'Reconnecting...';
       }
+    },
+    destroy() {
+      clearTimeout(_searchDebounceTimer);
     }
   };
 }

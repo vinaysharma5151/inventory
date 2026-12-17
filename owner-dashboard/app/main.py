@@ -138,6 +138,16 @@ class ClientSyncBody(BaseModel):
     bookings: Optional[List[BookingItem]] = None
 
 
+class ClientDeleteRequestBody(BaseModel):
+    local_id: int
+    article_id: str = Field(..., min_length=1, max_length=64)
+    title: str = Field(default="", max_length=200)
+    customer_name: str = Field(default="", max_length=200)
+    price: float = 0.0
+    requested_by: str = Field(default="Staff", max_length=120)
+    reason: str = Field(default="", max_length=500)
+
+
 # ---------------------------------------------------------------------------
 # Auth Helpers
 # ---------------------------------------------------------------------------
@@ -326,6 +336,51 @@ def list_dashboard_bookings(
     return {"items": [dict(r) for r in rows]}
 
 
+@app.get("/api/dashboard/delete-requests")
+def list_owner_delete_requests(owner: dict = Depends(_require_owner)):
+    db = get_db()
+    rows = db.execute(
+        """
+        SELECT * FROM delete_requests
+        WHERE shop_id = ? AND status = 'pending'
+        ORDER BY id DESC LIMIT 50
+        """,
+        (owner["shop_id"],),
+    ).fetchall()
+    return {"items": [dict(r) for r in rows]}
+
+
+def _resolve_owner_delete_request(req_id: int, new_status: str, owner: dict) -> dict:
+    db = get_db()
+    row = db.execute(
+        "SELECT * FROM delete_requests WHERE id = ? AND shop_id = ?",
+        (req_id, owner["shop_id"]),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Delete request not found")
+    if row["status"] != "pending":
+        return {"success": True, "request": dict(row)}
+
+    now_iso = _utc_now_iso()
+    db.execute(
+        "UPDATE delete_requests SET status = ?, resolved_at = ? WHERE id = ? AND shop_id = ?",
+        (new_status, now_iso, req_id, owner["shop_id"]),
+    )
+    db.commit()
+    updated = db.execute("SELECT * FROM delete_requests WHERE id = ?", (req_id,)).fetchone()
+    return {"success": True, "request": dict(updated)}
+
+
+@app.post("/api/dashboard/delete-requests/{req_id}/approve")
+def approve_delete_request(req_id: int, owner: dict = Depends(_require_owner)):
+    return _resolve_owner_delete_request(req_id, "approved", owner)
+
+
+@app.post("/api/dashboard/delete-requests/{req_id}/reject")
+def reject_delete_request(req_id: int, owner: dict = Depends(_require_owner)):
+    return _resolve_owner_delete_request(req_id, "rejected", owner)
+
+
 # ---------------------------------------------------------------------------
 # Client App Registration & Sync API (Called by Main App)
 # ---------------------------------------------------------------------------
@@ -464,6 +519,85 @@ def client_sync_data(body: ClientSyncBody, shop: dict = Depends(_require_sync_sh
         "synced_bookings": synced_count,
         "synced_at": now_iso,
     }
+
+
+def _require_sync_shop(x_sync_token: Optional[str]) -> dict:
+    if not x_sync_token:
+        raise HTTPException(status_code=401, detail="Missing X-Sync-Token")
+    db = get_db()
+    shop = db.execute("SELECT id, shop_name FROM shops WHERE sync_token = ?", (x_sync_token,)).fetchone()
+    if not shop:
+        raise HTTPException(status_code=401, detail="Invalid sync token")
+    return dict(shop)
+
+
+@app.post("/api/client/delete-requests")
+def client_create_delete_request(
+    body: ClientDeleteRequestBody,
+    x_sync_token: Optional[str] = Header(default=None),
+):
+    shop = _require_sync_shop(x_sync_token)
+    db = get_db()
+    existing = db.execute(
+        "SELECT * FROM delete_requests WHERE shop_id = ? AND local_id = ? AND status = 'pending'",
+        (shop["id"], body.local_id),
+    ).fetchone()
+    if existing:
+        return {"success": True, "request": dict(existing), "already_pending": True}
+
+    now_iso = _utc_now_iso()
+    cur = db.execute(
+        """
+        INSERT INTO delete_requests (
+            shop_id, local_id, article_id, title, customer_name, price, requested_by, reason, status, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+        """,
+        (
+            shop["id"],
+            body.local_id,
+            body.article_id.strip()[:64],
+            body.title.strip()[:200],
+            body.customer_name.strip()[:200],
+            float(body.price or 0),
+            body.requested_by.strip()[:120] or "Staff",
+            body.reason.strip()[:500],
+            now_iso,
+        ),
+    )
+    db.commit()
+    row = db.execute("SELECT * FROM delete_requests WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return {"success": True, "request": dict(row)}
+
+
+@app.get("/api/client/delete-requests")
+def client_list_delete_requests(x_sync_token: Optional[str] = Header(default=None)):
+    shop = _require_sync_shop(x_sync_token)
+    db = get_db()
+    rows = db.execute(
+        """
+        SELECT * FROM delete_requests
+        WHERE shop_id = ? AND status IN ('pending', 'approved', 'rejected')
+        ORDER BY id DESC LIMIT 100
+        """,
+        (shop["id"],),
+    ).fetchall()
+    return {"success": True, "items": [dict(r) for r in rows]}
+
+
+@app.post("/api/client/delete-requests/{req_id}/complete")
+def client_complete_delete_request(
+    req_id: int,
+    x_sync_token: Optional[str] = Header(default=None),
+):
+    shop = _require_sync_shop(x_sync_token)
+    db = get_db()
+    db.execute(
+        "UPDATE delete_requests SET status = 'completed' WHERE id = ? AND shop_id = ? AND status = 'approved'",
+        (req_id, shop["id"]),
+    )
+    db.commit()
+    return {"success": True}
 
 
 # ---------------------------------------------------------------------------

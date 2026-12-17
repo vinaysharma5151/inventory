@@ -6,7 +6,7 @@
  * presets, and live visual state badges (due vs fully paid).
  */
 
-const formatINR = (val) => Number(val || 0).toLocaleString('en-IN');
+import { formatINR } from '../../utils.js';
 
 /**
  * Initializes and binds payment calculation events.
@@ -25,9 +25,7 @@ export function initPaymentCalculator(containerEl, callbacks = {}) {
 
   const update = () => {
     const p = parseFloat(priceInput.value) || 0;
-    const jToggle = containerEl.querySelector('#m-toggle-jewel');
-    const jPrice = (jToggle?.checked ? (parseFloat(containerEl.querySelector('#m-jewel-price')?.value) || 0) : 0);
-    const totalP = p + jPrice;
+    const totalP = p;
 
     const adv = parseFloat(advanceInput.value) || 0;
     const bal = Math.max(0, totalP - adv);
@@ -54,13 +52,12 @@ export function initPaymentCalculator(containerEl, callbacks = {}) {
         badge.className = 'badge badge-gold';
         badge.textContent = `₹${formatINR(bal)} Due`;
         box.className = 'balance-result-box pending';
-        const jewelNote = (jToggle?.checked && jPrice > 0) ? ` (Includes ₹${formatINR(jPrice)} Jewellery)` : '';
-        sub.textContent = `₹${formatINR(adv)} advance paid • ₹${formatINR(bal)} due at delivery${jewelNote}`;
+        sub.textContent = `₹${formatINR(adv)} advance paid • ₹${formatINR(bal)} due at delivery`;
       }
     }
 
     if (callbacks.onPaymentChange) {
-      callbacks.onPaymentChange({ price: totalP, advance: adv, balance: bal, garmentPrice: p, jewelPrice: jPrice });
+      callbacks.onPaymentChange({ price: totalP, advance: adv, balance: bal, garmentPrice: p, jewelPrice: 0 });
     }
   };
 
@@ -70,10 +67,7 @@ export function initPaymentCalculator(containerEl, callbacks = {}) {
   presetBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
       const pct = parseInt(btn.dataset.pct, 10);
-      const p = parseFloat(priceInput.value) || 0;
-      const jToggle = containerEl.querySelector('#m-toggle-jewel');
-      const jPrice = (jToggle?.checked ? (parseFloat(containerEl.querySelector('#m-jewel-price')?.value) || 0) : 0);
-      const totalP = p + jPrice;
+      const totalP = parseFloat(priceInput.value) || 0;
 
       if (pct === 0) {
         advanceInput.value = '0';
@@ -86,17 +80,15 @@ export function initPaymentCalculator(containerEl, callbacks = {}) {
 
   return {
     getValues() {
-      const p = parseFloat(priceInput.value) || 0;
+      const totalP = parseFloat(priceInput.value) || 0;
       const jToggle = containerEl.querySelector('#m-toggle-jewel');
-      const jPrice = (jToggle?.checked ? (parseFloat(containerEl.querySelector('#m-jewel-price')?.value) || 0) : 0);
-      const totalP = p + jPrice;
       const adv = parseFloat(advanceInput.value) || 0;
       return {
         price: totalP,
         advance: adv,
         balance: Math.max(0, totalP - adv),
-        garmentPrice: p,
-        jewelPrice: jPrice,
+        garmentPrice: totalP,
+        jewelPrice: 0,
         hasJewellery: Boolean(jToggle?.checked),
       };
     },

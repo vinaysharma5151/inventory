@@ -105,43 +105,37 @@ export const articlesApi = {
   },
 
   /**
-   * Replaces an existing article's photo.
-   * @param {number|string} id - Article database ID
-   * @param {Blob|File} photoBlob - Raw photo file or compressed image blob
-   * @returns {Promise<{success: boolean, article: object, message?: string}>}
+   * Shared helper for replacing an article's garment, Aadhaar, or jewellery photo.
+   * @private
    */
-  async uploadArticlePhoto(id, photoBlob) {
+  async _uploadPhotoEndpoint(id, endpoint, filename, photoBlob, fallbackError) {
     const formData = new FormData();
-    formData.append('photo', photoBlob, 'photo.jpg');
-    const res = await request(`${API_BASE}/articles/${id}/photo`, {
+    formData.append('photo', photoBlob, filename);
+    const res = await request(`${API_BASE}/articles/${id}/${endpoint}`, {
       method: 'POST',
       body: formData
     });
     const data = await res.json();
     if (!res.ok || !data.success) {
-      throw new Error(data.detail || data.message || 'Failed to update photo');
+      throw new Error(data.detail || data.message || fallbackError);
     }
     return data;
   },
 
-  /**
-   * Uploads or replaces an existing article's customer Aadhaar card photo.
-   * @param {number|string} id - Article database ID
-   * @param {Blob|File} photoBlob - Raw photo file or compressed image blob
-   * @returns {Promise<{success: boolean, article: object, message?: string}>}
-   */
-  async uploadAadhaarPhoto(id, photoBlob) {
-    const formData = new FormData();
-    formData.append('photo', photoBlob, 'aadhaar.jpg');
-    const res = await request(`${API_BASE}/articles/${id}/aadhaar-photo`, {
-      method: 'POST',
-      body: formData
-    });
-    const data = await res.json();
-    if (!res.ok || !data.success) {
-      throw new Error(data.detail || data.message || 'Failed to update Aadhaar photo');
-    }
-    return data;
+  uploadArticlePhoto(id, photoBlob) {
+    return this._uploadPhotoEndpoint(id, 'photo', 'photo.jpg', photoBlob, 'Failed to update photo');
+  },
+
+  uploadAadhaarPhoto(id, photoBlob) {
+    return this._uploadPhotoEndpoint(id, 'aadhaar-photo', 'aadhaar.jpg', photoBlob, 'Failed to update Aadhaar photo');
+  },
+
+  uploadAadhaarBackPhoto(id, photoBlob) {
+    return this._uploadPhotoEndpoint(id, 'aadhaar-back-photo', 'aadhaar_back.jpg', photoBlob, 'Failed to update Aadhaar back photo');
+  },
+
+  uploadJewelleryPhoto(id, photoBlob) {
+    return this._uploadPhotoEndpoint(id, 'jewellery-photo', 'jewellery.jpg', photoBlob, 'Failed to update jewellery photo');
   },
 
   /**

@@ -13,17 +13,7 @@ import { openArticleDetailModal } from '../../modals/articleDetailModal.js?v=12'
 import { openClearoutModal } from '../../modals/clearoutModal.js?v=9';
 import { openEditArticleModal } from '../../modals/editArticleModal.js?v=10';
 import { openWhatsAppBillModal } from '../../modals/whatsappModal.js';
-
-const formatINR = (val) => Number(val || 0).toLocaleString('en-IN');
-
-function escapeHtml(str) {
-  if (!str) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+import { escapeHtml, formatINR } from '../../utils.js';
 
 /**
  * Creates and returns an HTMLElement representing an article card.

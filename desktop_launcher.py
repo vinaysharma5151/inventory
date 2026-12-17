@@ -34,10 +34,6 @@ except ImportError:
 if __name__ == "__main__":
     multiprocessing.freeze_support()
 
-import uvicorn
-from backend.main import app, logger
-from backend.config import DATA_DIR, FRONTEND_DIR, DB_PATH, UPLOADS_DIR, get_local_ip
-
 
 def disable_windows_quickedit():
     """
@@ -65,7 +61,7 @@ def disable_windows_quickedit():
 def is_port_in_use(port: int = 8000) -> bool:
     """Check if the target port is already bound on localhost."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.settimeout(0.5)
+        s.settimeout(0.15)
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
@@ -75,7 +71,7 @@ def open_browser():
     while time.monotonic() < deadline:
         if is_port_in_use(8000):
             break
-        time.sleep(0.1)
+        time.sleep(0.03)
     webbrowser.open("http://localhost:8000")
 
 
@@ -102,6 +98,10 @@ def main():
         webbrowser.open("http://localhost:8000")
         pause_on_exit()
         return
+
+    import uvicorn
+    from backend.main import app, logger
+    from backend.config import FRONTEND_DIR, DB_PATH, UPLOADS_DIR, get_local_ip
 
     # Ensure frontend directory is present
     if not FRONTEND_DIR.exists():
@@ -148,6 +148,7 @@ def main():
             port=8000,
             log_level="info",
             access_log=False,
+            timeout_keep_alive=30,
         )
     except KeyboardInterrupt:
         print("\n" + "=" * 65)

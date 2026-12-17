@@ -14,17 +14,7 @@ import { showToast } from '../toast.js';
 import { openClearoutModal } from './clearoutModal.js';
 import { openEditArticleModal } from './editArticleModal.js?v=8';
 import { openWhatsAppBillModal } from './whatsappModal.js';
-
-const formatINR = (val) => Number(val || 0).toLocaleString('en-IN');
-
-function escapeHtml(str) {
-  if (!str) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+import { escapeHtml, formatINR } from '../utils.js';
 
 /**
  * Opens the article detail modal.
@@ -57,7 +47,7 @@ export function openArticleDetailModal(article, shopName = 'Bhavi', { onUpdate, 
   }
 
   const isFullyPaid = numPrice > 0 && (numBalance === 0 || isPickedUp || isReturned);
-  const hasJewel = Number(article.has_jewellery || 0) === 1;
+  const hasJewel = Number(article.has_jewellery || 0) === 1 || Boolean(article.jewellery_image_path);
 
   const displayTitle = (article.title && !article.title.startsWith('Booking –') && !article.title.startsWith('Booking -') && article.title !== article.customer_name)
     ? article.title
@@ -100,27 +90,24 @@ export function openArticleDetailModal(article, shopName = 'Bhavi', { onUpdate, 
           <div>
             <div class="detail-tags-row">
               <span class="badge badge-gold">${escapeHtml(article.category || 'Bridal')}</span>
-              <span class="badge ${stageBadgeClass}">${stageBadgeLabel}</span>
               ${hasJewel ? `
                 <span class="badge" style="background: rgba(184, 134, 11, 0.15); color: #8C6A2A; border: 1px solid rgba(184, 134, 11, 0.4); font-weight: 600;">
                   💍 Matching Jewellery
                 </span>
               ` : ''}
             </div>
-            <h2 class="detail-main-title">
-              ${escapeHtml(displayTitle)}
-            </h2>
+            ${displayTitle.trim().toLowerCase() !== (article.category || 'Bridal').trim().toLowerCase() ? `
+              <h2 class="detail-main-title">
+                ${escapeHtml(displayTitle)}
+              </h2>
+            ` : ''}
 
-            ${hasJewel ? `
-              <div style="margin: 10px 0 14px; padding: 10px 14px; background: #FFFDF5; border: 1px solid #E6D5A8; border-radius: 8px; display: flex; align-items: center; justify-content: space-between;">
-                <div>
-                  <span style="font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.5px; color: #8C6A2A; font-weight: 700; display: block;">Paired Jewellery Set</span>
-                  <span style="font-size: 0.92rem; font-weight: 600; color: #1e1e1e;">💍 ${escapeHtml(article.jewellery_details || 'Full Set')}</span>
-                </div>
-                <div style="text-align: right;">
-                  <span style="font-size: 0.72rem; color: #777; display: block;">Jewellery Price</span>
-                  <span style="font-size: 0.92rem; font-weight: 700; color: #8C6A2A; font-family: monospace;">+₹${formatINR(article.jewellery_price || 0)}</span>
-                </div>
+            ${(hasJewel && article.jewellery_image_path) ? `
+              <div style="margin: 10px 0 14px; padding: 10px 14px; background: #FFFDF5; border: 1px solid #E6D5A8; border-radius: 8px;">
+                <span style="font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.5px; color: #8C6A2A; font-weight: 700; display: block; margin-bottom: 6px;">💍 Paired Jewellery Photo</span>
+                <a href="${escapeHtml(article.jewellery_image_path)}" target="_blank" rel="noopener noreferrer" title="Click to view full jewellery photo">
+                  <img src="${escapeHtml(article.jewellery_image_path)}" alt="Matching Jewellery" style="max-width: 100%; max-height: 160px; object-fit: contain; border-radius: 6px; border: 1px solid var(--border-light, #E5E7EB); background: #fff;" />
+                </a>
               </div>
             ` : ''}
           </div>
@@ -132,7 +119,6 @@ export function openArticleDetailModal(article, shopName = 'Bhavi', { onUpdate, 
                 <span class="stage-tracker-title">Showroom 3-Stage Progress</span>
                 <span class="stage-tracker-subtitle">Control garment lifecycle directly</span>
               </div>
-              <span class="badge ${stageBadgeClass} font-mono">${stageBadgeLabel}</span>
             </div>
 
             <!-- Visual 3-Stage Stepper -->
@@ -219,18 +205,6 @@ export function openArticleDetailModal(article, shopName = 'Bhavi', { onUpdate, 
                 </span>
               </div>
             </div>
-
-            ${numBalance > 0 ? `
-              <div class="clearout-detail-strip">
-                <div class="clearout-detail-text">
-                  <span class="clearout-badge-due">Remaining Due: ₹${formatINR(numBalance)}</span>
-                  <span class="clearout-subtext">Customer taking garment now? Settle and clear all dues.</span>
-                </div>
-                <button type="button" class="btn btn-clearout-detail btn-clear-dues-trigger">
-                  ${renderIcon('checkCheck', { size: 16 })} Clear Dues &amp; Pickup
-                </button>
-              </div>
-            ` : ''}
           </div>
 
           <!-- Customer & Booking Info -->
@@ -283,7 +257,7 @@ export function openArticleDetailModal(article, shopName = 'Bhavi', { onUpdate, 
               </div>
             ` : ''}
 
-            ${(article.aadhaar_number || article.aadhaar_image_path) ? `
+            ${(article.aadhaar_number || article.aadhaar_image_path || article.aadhaar_back_image_path) ? `
               <div class="booking-address-box" style="flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 8px;">
                 ${article.aadhaar_number ? `
                   <div style="display: flex; align-items: center; gap: 6px;">
@@ -294,9 +268,17 @@ export function openArticleDetailModal(article, shopName = 'Bhavi', { onUpdate, 
                 ` : ''}
                 ${article.aadhaar_image_path ? `
                   <div style="width: 100%;">
-                    <span class="stat-label" style="display: block; margin-bottom: 4px;">Aadhaar Card Photo</span>
-                    <a href="${escapeHtml(article.aadhaar_image_path)}" target="_blank" rel="noopener noreferrer" title="Click to view full Aadhaar photo">
-                      <img src="${escapeHtml(article.aadhaar_image_path)}" alt="Customer Aadhaar Card" style="max-width: 100%; max-height: 160px; object-fit: contain; border-radius: 6px; border: 1px solid var(--border-light, #E5E7EB); background: #fff;" />
+                    <span class="stat-label" style="display: block; margin-bottom: 4px;">Aadhaar Card Photo (Front)</span>
+                    <a href="${escapeHtml(article.aadhaar_image_path)}" target="_blank" rel="noopener noreferrer" title="Click to view full Aadhaar front photo">
+                      <img src="${escapeHtml(article.aadhaar_image_path)}" alt="Customer Aadhaar Card Front" style="max-width: 100%; max-height: 160px; object-fit: contain; border-radius: 6px; border: 1px solid var(--border-light, #E5E7EB); background: #fff;" />
+                    </a>
+                  </div>
+                ` : ''}
+                ${article.aadhaar_back_image_path ? `
+                  <div style="width: 100%;">
+                    <span class="stat-label" style="display: block; margin-bottom: 4px;">Aadhaar Card Photo (Back)</span>
+                    <a href="${escapeHtml(article.aadhaar_back_image_path)}" target="_blank" rel="noopener noreferrer" title="Click to view full Aadhaar back photo">
+                      <img src="${escapeHtml(article.aadhaar_back_image_path)}" alt="Customer Aadhaar Card Back" style="max-width: 100%; max-height: 160px; object-fit: contain; border-radius: 6px; border: 1px solid var(--border-light, #E5E7EB); background: #fff;" />
                     </a>
                   </div>
                 ` : ''}
@@ -440,19 +422,29 @@ export function openArticleDetailModal(article, shopName = 'Bhavi', { onUpdate, 
     btn.addEventListener('click', handleReturn);
   });
 
-  // Delete article trigger
+  // Delete article trigger (sends approval request to Owner Dashboard)
   const deleteBtn = modalEl.querySelector('.btn-delete-article');
   deleteBtn.addEventListener('click', async () => {
-    if (!window.confirm(`Are you sure you want to delete article ${article.article_id}? This cannot be undone.`)) {
+    if (!window.confirm(`Send a delete request to the Owner Dashboard for article ${article.article_id}?\n\nIt will only be deleted after the Owner approves it.`)) {
       return;
     }
+    const origHtml = deleteBtn.innerHTML;
+    deleteBtn.disabled = true;
+    deleteBtn.innerHTML = `${renderIcon('loader', { size: 15, className: 'spinner-icon' })} Sending Request...`;
     try {
-      await api.deleteArticle(article.id);
-      showToast(`Article ${article.article_id} removed from catalog`, 'neutral');
-      closeModal();
-      if (onDelete) onDelete(article.id);
+      const res = await api.deleteArticle(article.id);
+      if (res && res.pending_approval) {
+        showToast(res.message || `Delete request sent to Owner Dashboard for ${article.article_id}. Waiting for approval.`, 'info', 4500);
+        deleteBtn.innerHTML = `⏳ Pending Owner Approval`;
+      } else {
+        showToast(`Article ${article.article_id} removed from catalog`, 'neutral');
+        closeModal();
+        if (onDelete) onDelete(article.id);
+      }
     } catch (err) {
-      alert('Delete failed: ' + err.message);
+      deleteBtn.disabled = false;
+      deleteBtn.innerHTML = origHtml;
+      alert('Delete request failed: ' + err.message);
     }
   });
 

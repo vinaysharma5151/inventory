@@ -8,7 +8,10 @@ Thread safety: SQLite in WAL mode handles concurrent reads fine for this scale.
 from __future__ import annotations
 
 import hashlib
+import heapq
+import re
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -18,9 +21,9 @@ from backend.config import DB_PATH
 # ---------------------------------------------------------------------------
 # Connection (thread-local — isolated per thread for safe multi-thread concurrency)
 # ---------------------------------------------------------------------------
-import threading
-
 _local = threading.local()
+_SCHEMA_VERSION = 5
+_LHN_ID_RE = re.compile(r"^LHN-(\d+)$", re.IGNORECASE)
 
 
 def get_db() -> sqlite3.Connection:
@@ -33,6 +36,7 @@ def get_db() -> sqlite3.Connection:
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA cache_size=-16000")
         conn.execute("PRAGMA temp_store=MEMORY")
+        conn.execute("PRAGMA mmap_size=268435456")
         conn.execute("PRAGMA busy_timeout=30000")
         _local.conn = conn
     return conn
@@ -90,6 +94,7 @@ CREATE TABLE IF NOT EXISTS articles (
     customer_address TEXT,
     aadhaar_number   TEXT,
     aadhaar_image_path TEXT,
+    aadhaar_back_image_path TEXT,
     pickup_date      TEXT,
     booking_date     TEXT,
     return_date      TEXT,
@@ -98,6 +103,7 @@ CREATE TABLE IF NOT EXISTS articles (
     has_jewellery    INTEGER DEFAULT 0,
     jewellery_details TEXT,
     jewellery_price  REAL    DEFAULT 0,
+    jewellery_image_path TEXT,
     pickup_reminder_sent INTEGER DEFAULT 0,
     return_reminder_sent INTEGER DEFAULT 0,
     created_at       DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -161,6 +167,20 @@ CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT
 );
+
+CREATE TABLE IF NOT EXISTS delete_requests (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    local_id          INTEGER NOT NULL,
+    article_id        TEXT    NOT NULL,
+    remote_request_id INTEGER,
+    status            TEXT    DEFAULT 'pending', -- pending, completed, rejected
+    requested_by      TEXT    DEFAULT 'Staff',
+    reason            TEXT    DEFAULT '',
+    created_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at        DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_delete_requests_status ON delete_requests(status, local_id);
 """
 
 # Columns that may be missing in older DB versions
@@ -171,6 +191,7 @@ _MIGRATE_COLUMNS = {
     "customer_address":  "TEXT",
     "aadhaar_number":    "TEXT",
     "aadhaar_image_path": "TEXT",
+    "aadhaar_back_image_path": "TEXT",
     "pickup_date":       "TEXT",
     "booking_date":      "TEXT",
     "return_date":       "TEXT",
@@ -181,6 +202,7 @@ _MIGRATE_COLUMNS = {
     "has_jewellery":     "INTEGER DEFAULT 0",
     "jewellery_details": "TEXT",
     "jewellery_price":   "REAL DEFAULT 0",
+    "jewellery_image_path": "TEXT",
     "pickup_reminder_sent": "INTEGER DEFAULT 0",
     "return_reminder_sent": "INTEGER DEFAULT 0",
 }
@@ -191,6 +213,14 @@ _MIGRATE_COLUMNS = {
 # ---------------------------------------------------------------------------
 def init_db() -> None:
     db = get_db()
+    current_version = db.execute("PRAGMA user_version").fetchone()[0]
+    if current_version == _SCHEMA_VERSION:
+        has_articles = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='articles'"
+        ).fetchone()
+        if has_articles:
+            return
+
     db.executescript(_SCHEMA)
 
     # Clean up legacy staff functions from database
@@ -224,50 +254,116 @@ def init_db() -> None:
         except Exception as e:
             print(f"[DB MIGRATE] Note on dropping size: {e}")
 
+    db.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
     db.commit()
 
-    # NOTE: shop_name and first_time_setup_completed are intentionally NOT pre-seeded here.
-    # They are only written after the user completes the first-run setup wizard.
-    # This allows the frontend to detect a fresh install and show the setup screen.
 
-    # Prune expired sessions on startup
-    db.execute("DELETE FROM sessions WHERE expires_at < CURRENT_TIMESTAMP")
-    db.commit()
+def prune_expired_sessions() -> None:
+    """Prune expired sessions in background without blocking startup."""
+    try:
+        db = get_db()
+        db.execute("DELETE FROM sessions WHERE expires_at < CURRENT_TIMESTAMP")
+        db.commit()
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------------------
-# Article helpers
+# Article helpers & O(1) Min-Heap ID Allocator
 # ---------------------------------------------------------------------------
 def article_row_to_dict(row: sqlite3.Row) -> dict:
     return dict(row)
 
 
+def _parse_seq_number(article_id: Optional[str]) -> Optional[int]:
+    if not article_id:
+        return None
+    val = str(article_id).strip()
+    if val.isdigit():
+        num = int(val)
+        return num if 1 <= num <= 1000 else None
+    m = _LHN_ID_RE.match(val)
+    if m:
+        num = int(m.group(1))
+        return num if 1 <= num <= 1000 else None
+    return None
+
+
+class _ArticleIdAllocator:
+    """
+    Thread-safe O(1)/O(log K) sequential article ID allocator using a Min-Heap + Used Set.
+    Avoids scanning the entire articles table on every /next-id or create request.
+    """
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._initialized = False
+        self._used: set[int] = set()
+        self._free_heap: list[int] = []
+
+    def _ensure_initialized(self, db: sqlite3.Connection) -> None:
+        if self._initialized:
+            return
+        rows = db.execute("SELECT article_id FROM articles").fetchall()
+        used: set[int] = set()
+        for row in rows:
+            num = _parse_seq_number(row["article_id"])
+            if num is not None:
+                used.add(num)
+        self._used = used
+        self._free_heap = [seq for seq in range(1, 1001) if seq not in used]
+        heapq.heapify(self._free_heap)
+        self._initialized = True
+
+    def peek_next(self, db: sqlite3.Connection) -> str:
+        with self._lock:
+            self._ensure_initialized(db)
+            while self._free_heap and self._free_heap[0] in self._used:
+                heapq.heappop(self._free_heap)
+            if self._free_heap:
+                return f"{self._free_heap[0]:04d}"
+            return "1001"
+
+    def mark_used(self, article_id: Optional[str]) -> None:
+        num = _parse_seq_number(article_id)
+        if num is None:
+            return
+        with self._lock:
+            if self._initialized:
+                self._used.add(num)
+
+    def release(self, article_id: Optional[str]) -> None:
+        num = _parse_seq_number(article_id)
+        if num is None:
+            return
+        with self._lock:
+            if self._initialized and num in self._used:
+                self._used.discard(num)
+                heapq.heappush(self._free_heap, num)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._initialized = False
+            self._used.clear()
+            self._free_heap.clear()
+
+
+_id_allocator = _ArticleIdAllocator()
+
+
+def mark_article_id_used(article_id: Optional[str]) -> None:
+    _id_allocator.mark_used(article_id)
+
+
+def release_article_id(article_id: Optional[str]) -> None:
+    _id_allocator.release(article_id)
+
+
+def reset_article_id_cache() -> None:
+    _id_allocator.reset()
+
+
 def generate_article_id(db: sqlite3.Connection) -> str:
     """
-    Generate sequential article ID between 0001 and 1000.
-    Finds the first available sequence number in 1..1000.
+    Generate sequential article ID between 0001 and 1000 in O(1) amortized time.
     """
-    rows = db.execute("SELECT article_id FROM articles").fetchall()
-    used_numbers = set()
-    for row in rows:
-        val = str(row["article_id"]).strip()
-        if val.isdigit():
-            num = int(val)
-            if 1 <= num <= 1000:
-                used_numbers.add(num)
-        else:
-            # Match formats like LHN-0001 if any exist
-            import re
-            m = re.match(r"^LHN-(\d+)$", val, re.IGNORECASE)
-            if m:
-                num = int(m.group(1))
-                if 1 <= num <= 1000:
-                    used_numbers.add(num)
-
-    # Return the first free number from 1 to 1000 formatted with leading zeros (0001, 0002...)
-    for seq in range(1, 1001):
-        if seq not in used_numbers:
-            return f"{seq:04d}"
-
-    # Fallback if 1000 are all assigned
-    return "1001"
+    return _id_allocator.peek_next(db)

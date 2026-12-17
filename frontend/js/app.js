@@ -72,8 +72,32 @@ class App {
         return;
       }
 
-      // --- First-Run Setup Check ---
-      const setupStatus = await api.getSetupStatus().catch(() => ({ is_completed: false, shop_name: '', logo_url: '/assets/logo.png' }));
+      // --- Parallel Fast-Boot: fetch setupStatus, user profile, settings, and articles concurrently ---
+      const [setupRes, meRes, settingsRes, articlesRes] = await Promise.allSettled([
+        api.getSetupStatus(),
+        api.getMe(),
+        api.getSettings(),
+        api.getArticles(),
+      ]);
+
+      const setupStatus = (setupRes.status === 'fulfilled' && setupRes.value)
+        ? setupRes.value
+        : { is_completed: false, shop_name: '', logo_url: '/assets/logo.png' };
+
+      if (meRes.status === 'fulfilled' && meRes.value?.user) {
+        this.currentUser = meRes.value.user;
+      }
+
+      if (setupStatus.success) {
+        this._applyBrandingSettings(setupStatus);
+      }
+      if (settingsRes.status === 'fulfilled' && settingsRes.value?.success && settingsRes.value.settings) {
+        this._applyBrandingSettings({
+          shop_name: settingsRes.value.settings.shop_name,
+          shop_tagline: settingsRes.value.settings.shop_tagline,
+          logo_url: settingsRes.value.settings.shop_logo_url,
+        });
+      }
 
       if (!setupStatus.is_completed) {
         // Show the full-screen first-run wizard and wait for unlock
@@ -86,7 +110,6 @@ class App {
             this.logoUrl = configuredLogoUrl || '/assets/logo.png';
             localStorage.setItem('app_shop_name', configuredName);
             localStorage.setItem('app_logo_url', this.logoUrl);
-            // Boot main app after setup
             try {
               const me = await api.getMe();
               if (me && me.user) this.currentUser = me.user;
@@ -98,38 +121,16 @@ class App {
         return;
       }
 
-      // Desktop Flow — setup already done
-      try {
-        const me = await api.getMe();
-        if (me && me.user) {
-          this.currentUser = me.user;
-        }
-      } catch (_) {}
-
-      // Load settings (shop name, logo)
-      await this.loadSettings();
-
-      // --- Dynamic Subscription & License Verification Flow ---
-      let licenseStatus = await verifyLicense().catch(err => {
-        console.warn('[LICENSE] Verification error, falling back to cached status:', err);
-        return null;
-      });
-
-      if (!licenseStatus) {
-        licenseStatus = await api.getLicenseStatus().catch(() => ({ allowed: true }));
+      if (articlesRes.status === 'fulfilled' && articlesRes.value?.success && Array.isArray(articlesRes.value.articles)) {
+        this.articles = articlesRes.value.articles;
+        this._articlesPreloaded = true;
       }
 
-      if (!licenseStatus.allowed) {
-        this._showLicenseLockScreen(
-          licenseStatus.message,
-          licenseStatus.shop?.shop_name || licenseStatus.shop_name,
-          licenseStatus.shop
-        );
-        return;
-      }
-
-      // Open app
+      // Open main UI immediately (first-order priority, zero artificial delay)
       await this.launchMainApp();
+
+      // Run license verification in background so slow/offline central server never stalls boot
+      this._verifyLicenseInBackground();
     } catch (err) {
       console.error('Fatal initialization error:', err);
       if (this.rootEl) {
@@ -148,26 +149,50 @@ class App {
     }
   }
 
+  async _verifyLicenseInBackground() {
+    try {
+      let licenseStatus = await verifyLicense().catch(() => null);
+      if (!licenseStatus) {
+        licenseStatus = await api.getLicenseStatus().catch(() => ({ allowed: true }));
+      }
+      if (licenseStatus && !licenseStatus.allowed) {
+        this._showLicenseLockScreen(
+          licenseStatus.message,
+          licenseStatus.shop?.shop_name || licenseStatus.shop_name,
+          licenseStatus.shop
+        );
+      }
+    } catch (_) {}
+  }
+
+  _applyBrandingSettings(data) {
+    if (!data) return;
+    if (data.shop_name) {
+      this.shopName = data.shop_name;
+      localStorage.setItem('app_shop_name', this.shopName);
+    }
+    if (data.shop_tagline) {
+      this.shopTagline = data.shop_tagline;
+      localStorage.setItem('app_shop_tagline', this.shopTagline);
+    }
+    if (data.logo_url) {
+      this.logoUrl = data.logo_url;
+      localStorage.setItem('app_logo_url', this.logoUrl);
+    }
+  }
+
   /**
    * Initializes articles, view rendering, and real-time SSE listener.
    * Only called AFTER first-run setup is complete (or verified).
    */
   async launchMainApp() {
-    // 1. Load existing articles (only needed on desktop dashboard)
-    if (this.viewMode !== 'mobile') {
+    // 1. Load existing articles (skip if already preloaded in parallel boot)
+    if (this.viewMode !== 'mobile' && !this._articlesPreloaded) {
       await this.loadArticles();
     }
+    this._articlesPreloaded = false;
 
-    // Keep the software splash screen visible for at least 3 seconds total
-    if (!this._splashCompleted && window.__SPLASH_START__) {
-      this._splashCompleted = true;
-      const remaining = Math.max(0, 3000 - (Date.now() - window.__SPLASH_START__));
-      if (remaining > 0) {
-        await new Promise((resolve) => setTimeout(resolve, remaining));
-      }
-    }
-
-    // 2. Mount active view
+    // 2. Mount active view immediately without artificial splash delay
     this.mountView();
 
     // 3. Start real-time Server-Sent Events (SSE) sync (desktop only to prevent mobile connection limits)
@@ -175,20 +200,23 @@ class App {
       this.initRealtimeSync();
     }
 
-    // 4. Handle window resize gracefully
-    window.addEventListener('resize', () => {
-      const mode = this.detectViewMode();
-      if (mode !== this.viewMode && !window.location.pathname.includes('capture')) {
-        this.viewMode = mode;
-        this.mountView();
-        if (this.viewMode !== 'mobile') {
-          this.initRealtimeSync();
-        } else if (this.sseUnsubscribe) {
-          this.sseUnsubscribe();
-          this.sseUnsubscribe = null;
+    // 4. Handle window resize gracefully (register once)
+    if (!this._resizeListenerAdded) {
+      this._resizeListenerAdded = true;
+      window.addEventListener('resize', () => {
+        const mode = this.detectViewMode();
+        if (mode !== this.viewMode && !window.location.pathname.includes('capture')) {
+          this.viewMode = mode;
+          this.mountView();
+          if (this.viewMode !== 'mobile') {
+            this.initRealtimeSync();
+          } else if (this.sseUnsubscribe) {
+            this.sseUnsubscribe();
+            this.sseUnsubscribe = null;
+          }
         }
-      }
-    });
+      });
+    }
 
     // 5. Background scan: auto-dispatch due pickup & return reminders on startup
     if (this.viewMode !== 'mobile') {
@@ -319,12 +347,15 @@ class App {
       this.fallbackPollTimer = null;
     }
 
+    this._sseConnected = false;
     this.sseUnsubscribe = api.subscribeEvents((event) => {
       if (event.type === 'SYNC_CONNECTED') {
+        this._sseConnected = true;
         if (this.activeViewController?.setSyncStatus) {
           this.activeViewController.setSyncStatus('connected');
         }
       } else if (event.type === 'SYNC_DISCONNECTED') {
+        this._sseConnected = false;
         if (this.activeViewController?.setSyncStatus) {
           this.activeViewController.setSyncStatus('disconnected');
         }
@@ -378,9 +409,12 @@ class App {
       }
     });
 
-    // Fail-safe background polling every 4 seconds in case of local network drops
+    // Fail-safe background polling: only poll frequently when SSE is disconnected; 30s safety net when connected
+    let _pollTick = 0;
     this.fallbackPollTimer = setInterval(async () => {
       if (document.hidden) return;
+      _pollTick++;
+      if (this._sseConnected && (_pollTick % 7 !== 0)) return;
       try {
         const res = await api.getArticles();
         if (res.success && Array.isArray(res.articles)) {
@@ -405,6 +439,20 @@ class App {
    * Auto-unlocks when payment is confirmed via 4s polling.
    */
   _showLicenseLockScreen(message, shopName, shopObj = null) {
+    // Tear down active dashboard, SSE stream, and polling before locking the UI
+    if (this.sseUnsubscribe) {
+      this.sseUnsubscribe();
+      this.sseUnsubscribe = null;
+    }
+    if (this.fallbackPollTimer) {
+      clearInterval(this.fallbackPollTimer);
+      this.fallbackPollTimer = null;
+    }
+    if (this.activeViewController?.destroy) {
+      this.activeViewController.destroy();
+    }
+    this.activeViewController = null;
+
     const sn = shopName || this.shopName || 'Your Studio';
     const shop = shopObj || {
       shop_name: sn,

@@ -67,12 +67,16 @@ export async function getLocalConfig() {
  * @returns {Promise<{success: boolean, data: Array<any>}>}
  */
 export async function fetchShopsStatus(apiBase = CENTRAL_API_DEFAULT) {
-  // 1. Attempt direct fetch to central license checker API
+  // 1. Attempt direct fetch to central license checker API with 4s timeout
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 4000) : null;
   try {
     const res = await fetch(`${apiBase}/shops/status`, {
       method: 'GET',
       headers: { 'Accept': 'application/json' },
+      signal: controller ? controller.signal : undefined,
     });
+    if (timeoutId) clearTimeout(timeoutId);
     if (res.ok) {
       const json = await res.json();
       if (json && Array.isArray(json.data)) {
@@ -80,6 +84,7 @@ export async function fetchShopsStatus(apiBase = CENTRAL_API_DEFAULT) {
       }
     }
   } catch (directErr) {
+    if (timeoutId) clearTimeout(timeoutId);
     console.warn('[LICENSE] Direct central API fetch blocked or failed (CORS/network), falling back to local proxy:', directErr.message);
   }
 

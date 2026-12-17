@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 
 from backend import sse as sse_hub
-from backend.config import APP_ENV, APP_VERSION, LICENSE_API_BASE, SHOP_ID, SHOP_NAME, UPLOADS_DIR, get_local_ip
+from backend.config import APP_ENV, APP_VERSION, LICENSE_API_BASE, SHOP_ID, SHOP_NAME, UPLOADS_DIR, get_local_ip_candidates
 from backend.database import get_db
 from backend.services.auth import (
     get_client_ip,
@@ -95,18 +95,21 @@ async def sse_stream(request: Request):
 # Network Pairing Info & QR Code
 # ---------------------------------------------------------------------------
 @router.get("/network-info")
-def network_info(port: Optional[int] = None):
-    """Returns local LAN IP, mobile pairing URL, and pre-rendered QR code PNG."""
+def network_info(port: Optional[int] = None, ip: Optional[str] = None):
+    """Returns local LAN IP, candidate LAN IPs, mobile pairing URL, and pre-rendered QR code PNG."""
     active_port = port or PORT
-    ip = get_local_ip()
-    network_url = f"http://{ip}:{active_port}"
-    mobile_url = f"http://{ip}:{active_port}/capture"
+    candidates = get_local_ip_candidates()
+    active_ip = ip.strip() if (ip and ip.strip() in candidates) else candidates[0]
+    network_url = f"http://{active_ip}:{active_port}"
+    mobile_url = f"http://{active_ip}:{active_port}/capture"
 
     qr_data = generate_qr_data_url(mobile_url)
 
     return {
         "success": True,
-        "ip": ip,
+        "ip": active_ip,
+        "candidateIps": candidates,
+        "candidateCaptureUrls": [f"http://{c}:{active_port}/capture" for c in candidates],
         "port": active_port,
         "networkUrl": network_url,
         "networkCaptureUrl": mobile_url,
@@ -124,33 +127,31 @@ def network_info(port: Optional[int] = None):
 # ---------------------------------------------------------------------------
 @router.get("/stats")
 def stats(current_user: dict = Depends(require_staff_or_owner)):
-    """Computes showroom inventory counts, stage progression, and financial aggregates."""
+    """Computes showroom inventory counts, stage progression, and financial aggregates in a single SQL pass."""
     db = get_db()
-    total = db.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
-    total_val = db.execute("SELECT COALESCE(SUM(price), 0) FROM articles").fetchone()[0]
-    total_adv = db.execute("SELECT COALESCE(SUM(advance_amount), 0) FROM articles").fetchone()[0]
-    total_bal = db.execute("SELECT COALESCE(SUM(balance_amount), 0) FROM articles").fetchone()[0]
-
-    # 3-Stage Workflow Aggregates
-    booked_count = db.execute(
-        "SELECT COUNT(*) FROM articles WHERE status = 'booked' OR status IS NULL OR TRIM(status) = ''"
-    ).fetchone()[0]
-    picked_up_count = db.execute(
-        "SELECT COUNT(*) FROM articles WHERE status = 'picked_up'"
-    ).fetchone()[0]
-    returned_count = db.execute(
-        "SELECT COUNT(*) FROM articles WHERE status = 'returned'"
-    ).fetchone()[0]
+    row = db.execute(
+        """
+        SELECT
+            COUNT(*) AS total_articles,
+            COALESCE(SUM(price), 0) AS total_value,
+            COALESCE(SUM(advance_amount), 0) AS total_advance,
+            COALESCE(SUM(balance_amount), 0) AS total_balance_due,
+            COALESCE(SUM(CASE WHEN status = 'booked' OR status IS NULL OR TRIM(status) = '' THEN 1 ELSE 0 END), 0) AS booked_count,
+            COALESCE(SUM(CASE WHEN status = 'picked_up' THEN 1 ELSE 0 END), 0) AS picked_up_count,
+            COALESCE(SUM(CASE WHEN status = 'returned' THEN 1 ELSE 0 END), 0) AS returned_count
+        FROM articles
+        """
+    ).fetchone()
 
     return {
         "success": True,
-        "total_articles": total,
-        "total_value": total_val,
-        "total_advance": total_adv,
-        "total_balance_due": total_bal,
-        "booked_count": booked_count,
-        "picked_up_count": picked_up_count,
-        "returned_count": returned_count,
+        "total_articles": row["total_articles"],
+        "total_value": row["total_value"],
+        "total_advance": row["total_advance"],
+        "total_balance_due": row["total_balance_due"],
+        "booked_count": row["booked_count"],
+        "picked_up_count": row["picked_up_count"],
+        "returned_count": row["returned_count"],
     }
 
 

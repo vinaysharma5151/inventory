@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import base64
 import io
+from functools import lru_cache
 import qrcode
 
 
+@lru_cache(maxsize=16)
 def generate_qr_data_url(url: str) -> str:
-    """Generate a QR code PNG and return it as a base64 data URL."""
+    """Generate a QR code PNG and return it as a base64 data URL (cached by URL)."""
     qr = qrcode.QRCode(box_size=8, border=2)
     qr.add_data(url)
     qr.make(fit=True)

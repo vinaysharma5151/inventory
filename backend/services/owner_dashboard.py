@@ -152,7 +152,7 @@ def compute_shop_stats(db: Optional[sqlite3.Connection] = None) -> Dict[str, Any
             SUM(CASE WHEN status IN ('booked', 'picked_up') THEN 1 ELSE 0 END) AS active_bookings,
             SUM(CASE WHEN pickup_date = ? THEN 1 ELSE 0 END) AS todays_pickups,
             SUM(CASE WHEN return_date = ? THEN 1 ELSE 0 END) AS todays_returns,
-            COALESCE(SUM(COALESCE(price, 0) + COALESCE(jewellery_price, 0)), 0) AS total_booking_value,
+            COALESCE(SUM(COALESCE(price, 0)), 0) AS total_booking_value,
             COALESCE(SUM(COALESCE(advance_amount, 0)), 0) AS total_advance_collected,
             COALESCE(SUM(COALESCE(balance_amount, 0)), 0) AS pending_balance,
             COALESCE(SUM(COALESCE(security_deposit, 0)), 0) AS total_security_deposit
@@ -275,3 +275,104 @@ def trigger_background_sync() -> None:
             logger.warning("[OWNER SYNC] Background sync error: %s", exc)
 
     threading.Thread(target=_worker, daemon=True).start()
+
+
+def submit_delete_request(
+    article: Dict[str, Any],
+    requested_by: str = "Staff",
+    reason: str = "",
+    db: Optional[sqlite3.Connection] = None,
+) -> Dict[str, Any]:
+    """Send a staff article-delete approval request to the remote Owner Dashboard."""
+    conn = db or get_db()
+    cfg = get_dashboard_config(conn)
+    token, err = ensure_registered_with_server(db=conn)
+    if err or not token:
+        return {"success": False, "detail": err or "Cannot reach Owner Dashboard to send delete request."}
+
+    payload = {
+        "local_id": int(article["id"]),
+        "article_id": str(article.get("article_id") or ""),
+        "title": str(article.get("title") or article.get("category") or ""),
+        "customer_name": str(article.get("customer_name") or ""),
+        "price": float(article.get("price") or 0),
+        "requested_by": str(requested_by or "Staff"),
+        "reason": str(reason or ""),
+    }
+    res, req_err = _http_json(
+        "POST",
+        f"{cfg['dashboard_url']}/api/client/delete-requests",
+        payload,
+        sync_token=token,
+    )
+    if req_err or not res or not res.get("success"):
+        err_msg = req_err or "Owner Dashboard rejected delete request."
+        if "method not allowed" in err_msg.lower() or "endpoint not found" in err_msg.lower():
+            err_msg = (
+                f"Owner Dashboard ({cfg['dashboard_url']}) does not have the delete-approval update deployed yet. "
+                "Please redeploy the updated owner-dashboard/ folder."
+            )
+        return {"success": False, "detail": err_msg}
+
+    remote_req = res.get("request") or {}
+    remote_id = remote_req.get("id")
+
+    existing = conn.execute(
+        "SELECT id FROM delete_requests WHERE local_id = ? AND status = 'pending'",
+        (int(article["id"]),),
+    ).fetchone()
+    if existing:
+        conn.execute(
+            "UPDATE delete_requests SET remote_request_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (remote_id, existing["id"]),
+        )
+    else:
+        conn.execute(
+            """
+            INSERT INTO delete_requests (local_id, article_id, remote_request_id, status, requested_by, reason)
+            VALUES (?, ?, ?, 'pending', ?, ?)
+            """,
+            (
+                int(article["id"]),
+                payload["article_id"],
+                remote_id,
+                payload["requested_by"],
+                payload["reason"],
+            ),
+        )
+    conn.commit()
+    return {"success": True, "remote_request_id": remote_id, "already_pending": bool(res.get("already_pending"))}
+
+
+def fetch_remote_delete_requests(db: Optional[sqlite3.Connection] = None) -> List[Dict[str, Any]]:
+    """Fetch pending/approved/rejected delete requests for this shop from the Owner Dashboard."""
+    conn = db or get_db()
+    cfg = get_dashboard_config(conn)
+    token = cfg.get("sync_token")
+    if not token:
+        return []
+    res, err = _http_json(
+        "GET",
+        f"{cfg['dashboard_url']}/api/client/delete-requests",
+        sync_token=token,
+    )
+    if err or not res:
+        return []
+    return list(res.get("items") or [])
+
+
+def ack_remote_delete_complete(remote_request_id: int, db: Optional[sqlite3.Connection] = None) -> None:
+    """Acknowledge to the Owner Dashboard that the approved local deletion is complete."""
+    if not remote_request_id:
+        return
+    conn = db or get_db()
+    cfg = get_dashboard_config(conn)
+    token = cfg.get("sync_token")
+    if not token:
+        return
+    _http_json(
+        "POST",
+        f"{cfg['dashboard_url']}/api/client/delete-requests/{int(remote_request_id)}/complete",
+        {},
+        sync_token=token,
+    )

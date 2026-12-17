@@ -17,15 +17,7 @@
 import { api } from '../api.js';
 import { showToast } from '../toast.js';
 import { renderIcon } from '../icons.js';
-
-function escapeHtml(str) {
-  if (!str) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+import { escapeHtml } from '../utils.js';
 
 /**
  * Renders the full-screen First-Run Setup Wizard into the given container.

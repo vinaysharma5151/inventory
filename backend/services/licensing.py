@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -31,18 +33,30 @@ from backend.database import get_db
 logger = logging.getLogger("licensing")
 
 # Network timeout (seconds) for license server calls
-_TIMEOUT = 7
+_TIMEOUT = 4
 
 # Grace period: days the app can run offline on cached active license
 _GRACE_DAYS = 7
 
+# Short-lived in-memory cache for central /shops/status to avoid repeated network calls on boot
+_shops_cache_lock = threading.Lock()
+_shops_cache_data: Optional[List[Dict[str, Any]]] = None
+_shops_cache_ts: float = 0.0
+_SHOPS_CACHE_TTL: float = 60.0
 
-def fetch_central_shops_status() -> Tuple[Optional[List[Dict[str, Any]]], Optional[str]]:
+
+def fetch_central_shops_status(use_cache: bool = True) -> Tuple[Optional[List[Dict[str, Any]]], Optional[str]]:
     """
-    Fetch all shops from GET /shops/status.
+    Fetch all shops from GET /shops/status (with 60s TTL cache).
     Also enriches entries with 'id' from GET /shops if /shops/status lacks the id field.
     Returns (shops_list, error_message).
     """
+    global _shops_cache_data, _shops_cache_ts
+    if use_cache:
+        with _shops_cache_lock:
+            if _shops_cache_data is not None and (time.monotonic() - _shops_cache_ts) < _SHOPS_CACHE_TTL:
+                return _shops_cache_data, None
+
     endpoint_status = f"{LICENSE_API_BASE.rstrip('/')}/shops/status"
     req_status = urllib.request.Request(endpoint_status)
     req_status.add_header("Accept", "application/json")
@@ -76,6 +90,10 @@ def fetch_central_shops_status() -> Tuple[Optional[List[Dict[str, Any]]], Option
                                 item["id"] = id_map[name_key]
             except Exception as enrich_err:
                 logger.debug(f"[LICENSE] Optional /shops id enrichment skipped: {enrich_err}")
+
+        with _shops_cache_lock:
+            _shops_cache_data = shops
+            _shops_cache_ts = time.monotonic()
 
         return shops, None
 
@@ -210,23 +228,25 @@ def verify_shop_license(
     shops, error = fetch_central_shops_status()
 
     if shops is not None:
-        # Match shop in data list
-        matched_shop: Optional[Dict[str, Any]] = None
+        # O(1) hash map index lookup by numeric ID and case-insensitive shop name
+        by_id: Dict[int, Dict[str, Any]] = {}
+        by_name: Dict[str, Dict[str, Any]] = {}
         for item in shops:
-            # Match by numeric ID
-            if target_id is not None and item.get("id") is not None:
+            raw_id = item.get("id")
+            if raw_id is not None:
                 try:
-                    if int(item["id"]) == int(target_id):
-                        matched_shop = item
-                        break
+                    by_id[int(raw_id)] = item
                 except (ValueError, TypeError):
                     pass
+            raw_name = item.get("shop_name")
+            if raw_name:
+                by_name[str(raw_name).strip().lower()] = item
 
-            # Match by case-insensitive shop name
-            if target_name and item.get("shop_name"):
-                if str(item["shop_name"]).strip().lower() == str(target_name).strip().lower():
-                    matched_shop = item
-                    break
+        matched_shop: Optional[Dict[str, Any]] = None
+        if target_id is not None:
+            matched_shop = by_id.get(int(target_id))
+        if not matched_shop and target_name:
+            matched_shop = by_name.get(str(target_name).strip().lower())
 
         if matched_shop:
             # Ensure id field is preserved or attached from target_id

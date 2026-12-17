@@ -19,6 +19,9 @@
   const bookingsEmpty = document.getElementById("bookings-empty");
   const refreshBtn = document.getElementById("refresh-btn");
   const logoutBtn = document.getElementById("logout-btn");
+  const deleteRequestsPanel = document.getElementById("delete-requests-panel");
+  const deleteRequestsList = document.getElementById("delete-requests-list");
+  const deleteRequestsCount = document.getElementById("delete-requests-count");
 
   let allBookings = [];
   let activeFilter = "all";
@@ -137,11 +140,84 @@
     }
   }
 
+  function renderDeleteRequests(items) {
+    if (!deleteRequestsPanel || !deleteRequestsList || !deleteRequestsCount) return;
+    if (!items || items.length === 0) {
+      deleteRequestsPanel.classList.add("hidden");
+      deleteRequestsList.innerHTML = "";
+      return;
+    }
+
+    deleteRequestsPanel.classList.remove("hidden");
+    deleteRequestsCount.textContent = String(items.length);
+    deleteRequestsList.innerHTML = "";
+
+    for (const req of items) {
+      const itemEl = document.createElement("div");
+      itemEl.className = "delete-request-card";
+
+      const info = document.createElement("div");
+      info.className = "delete-request-info";
+
+      const title = document.createElement("div");
+      title.className = "delete-request-title";
+      title.textContent = `#${req.article_id} · ${req.customer_name || req.title || "Booking"} (${formatMoney(req.price)})`;
+
+      const meta = document.createElement("div");
+      meta.className = "delete-request-meta";
+      meta.textContent = `Requested by ${req.requested_by || "Staff"}${req.reason ? ` · "${req.reason}"` : ""}`;
+
+      info.append(title, meta);
+
+      const actions = document.createElement("div");
+      actions.className = "delete-request-actions";
+
+      const approveBtn = document.createElement("button");
+      approveBtn.type = "button";
+      approveBtn.className = "btn btn-danger btn-sm";
+      approveBtn.textContent = "Approve Delete";
+      approveBtn.addEventListener("click", async () => {
+        approveBtn.disabled = true;
+        rejectBtn.disabled = true;
+        try {
+          await api(`/api/dashboard/delete-requests/${req.id}/approve`, { method: "POST" });
+          await loadDashboard();
+        } catch (err) {
+          alert(err.message || "Failed to approve");
+          approveBtn.disabled = false;
+          rejectBtn.disabled = false;
+        }
+      });
+
+      const rejectBtn = document.createElement("button");
+      rejectBtn.type = "button";
+      rejectBtn.className = "btn btn-outline btn-sm";
+      rejectBtn.textContent = "Reject";
+      rejectBtn.addEventListener("click", async () => {
+        approveBtn.disabled = true;
+        rejectBtn.disabled = true;
+        try {
+          await api(`/api/dashboard/delete-requests/${req.id}/reject`, { method: "POST" });
+          await loadDashboard();
+        } catch (err) {
+          alert(err.message || "Failed to reject");
+          approveBtn.disabled = false;
+          rejectBtn.disabled = false;
+        }
+      });
+
+      actions.append(approveBtn, rejectBtn);
+      itemEl.append(info, actions);
+      deleteRequestsList.appendChild(itemEl);
+    }
+  }
+
   async function loadDashboard() {
     try {
-      const [overview, bookingsData] = await Promise.all([
+      const [overview, bookingsData, deleteReqData] = await Promise.all([
         api("/api/dashboard/overview"),
         api("/api/dashboard/bookings?filter=all"),
+        api("/api/dashboard/delete-requests").catch(() => ({ items: [] })),
       ]);
       shopNameHeading.textContent = overview.shop_name || "Owner Dashboard";
       document.title = `${overview.shop_name || "Owner"} — Dashboard`;
@@ -158,6 +234,7 @@
       kpiActive.textContent = String(s.active_bookings ?? 0);
 
       allBookings = bookingsData.items || [];
+      renderDeleteRequests(deleteReqData.items || []);
       renderList();
     } catch (err) {
       if (err.status === 401) showLogin();

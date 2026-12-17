@@ -11,15 +11,7 @@ import { openModal, closeModal } from '../modal.js';
 import { renderIcon } from '../icons.js';
 import { api } from '../api.js';
 import { showToast } from '../toast.js';
-
-function escapeHtml(str) {
-  if (!str) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+import { escapeHtml } from '../utils.js';
 
 /**
  * Opens the Mobile Phone Camera Pairing modal.
@@ -69,6 +61,11 @@ export function openQrPairingModal() {
               ${renderIcon('copy', { size: 14 })} Copy
             </button>
           </div>
+
+          <div class="network-detail-row" id="net-alt-row" style="display: none; align-items: flex-start; flex-direction: column; gap: 6px;">
+            <span class="net-label" style="font-size: 0.78rem;">Other detected IPs (tap if QR doesn't load):</span>
+            <div id="net-alt-ips" style="display: flex; flex-wrap: wrap; gap: 6px;"></div>
+          </div>
         </div>
       </div>
 
@@ -92,6 +89,8 @@ export function openQrPairingModal() {
   const netUrlVal = modalEl.querySelector('#net-url-val');
   const copyBtn = modalEl.querySelector('#copy-qr-link-btn');
   const openTabLink = modalEl.querySelector('#open-tab-link');
+  const netAltRow = modalEl.querySelector('#net-alt-row');
+  const netAltIps = modalEl.querySelector('#net-alt-ips');
 
   let captureUrl = '';
 
@@ -107,27 +106,51 @@ export function openQrPairingModal() {
   });
 
   const currentPort = window.location.port ? parseInt(window.location.port, 10) : undefined;
-  api.getNetworkInfo(currentPort)
-    .then((res) => {
-      if (res.success) {
-        captureUrl = res.networkCaptureUrl;
-        netIpVal.textContent = res.ip || 'Local';
-        netUrlVal.textContent = res.networkCaptureUrl;
-        openTabLink.href = res.networkCaptureUrl || '/capture';
-        copyBtn.style.display = 'inline-flex';
 
-        if (res.qrCodeDataUrl) {
-          qrFrame.innerHTML = `
-            <img src="${res.qrCodeDataUrl}" alt="Scan to pair phone" class="qr-img" />
-          `;
+  function loadNetworkInfo(selectedIp) {
+    api.getNetworkInfo(currentPort, selectedIp)
+      .then((res) => {
+        if (res.success) {
+          captureUrl = res.networkCaptureUrl;
+          netIpVal.textContent = res.ip || 'Local';
+          netUrlVal.textContent = res.networkCaptureUrl;
+          openTabLink.href = res.networkCaptureUrl || '/capture';
+          copyBtn.style.display = 'inline-flex';
+
+          if (res.qrCodeDataUrl) {
+            qrFrame.innerHTML = `
+              <img src="${res.qrCodeDataUrl}" alt="Scan to pair phone" class="qr-img" />
+            `;
+          }
+
+          const candidates = Array.isArray(res.candidateIps) ? res.candidateIps : [];
+          if (candidates.length > 1) {
+            netAltRow.style.display = 'flex';
+            netAltIps.innerHTML = candidates
+              .map((c) => {
+                const isActive = c === res.ip;
+                return `<button type="button" class="btn btn-sm ${isActive ? 'btn-gold' : 'btn-outline'}" data-alt-ip="${escapeHtml(c)}">${escapeHtml(c)}</button>`;
+              })
+              .join('');
+            netAltIps.querySelectorAll('[data-alt-ip]').forEach((btn) => {
+              btn.addEventListener('click', () => {
+                const ip = btn.getAttribute('data-alt-ip');
+                if (ip && ip !== res.ip) loadNetworkInfo(ip);
+              });
+            });
+          } else {
+            netAltRow.style.display = 'none';
+          }
+        } else {
+          qrFrame.innerHTML = `<p style="color: #DC2626; font-size: 0.82rem; padding: 10px;">Failed to detect network IP.</p>`;
         }
-      } else {
-        qrFrame.innerHTML = `<p style="color: #DC2626; font-size: 0.82rem; padding: 10px;">Failed to detect network IP.</p>`;
-      }
-    })
-    .catch((err) => {
-      qrFrame.innerHTML = `<p style="color: #DC2626; font-size: 0.82rem; padding: 10px;">Network pairing error: ${escapeHtml(err.message)}</p>`;
-    });
+      })
+      .catch((err) => {
+        qrFrame.innerHTML = `<p style="color: #DC2626; font-size: 0.82rem; padding: 10px;">Network pairing error: ${escapeHtml(err.message)}</p>`;
+      });
+  }
+
+  loadNetworkInfo();
 
   openModal(modalEl);
 }

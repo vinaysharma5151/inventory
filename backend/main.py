@@ -19,11 +19,12 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.config import APP_VERSION, FRONTEND_DIR, LOGS_DIR, UPLOADS_DIR
-from backend.database import init_db
+from backend.database import init_db, prune_expired_sessions
 from backend.routes import articles, auth, owner_sync, salesmen, system, whatsapp
 
 # ---------------------------------------------------------------------------
@@ -83,8 +84,9 @@ async def _reminder_scheduler_loop():
 
 
 def _run_startup_backup() -> None:
-    """Create a SQLite snapshot and CSV backup on app startup without blocking or failing boot."""
+    """Create a SQLite snapshot and CSV backup in background without blocking or failing boot."""
     try:
+        prune_expired_sessions()
         from backend.services.backup_service import create_database_backup, update_inventory_csv_backup
         db_backup = create_database_backup()
         csv_res = update_inventory_csv_backup()
@@ -100,12 +102,43 @@ def _run_startup_backup() -> None:
         logger.warning(f"[BACKUP] Startup backup failed (isolated): {e}")
 
 
+async def _deferred_startup_tasks() -> None:
+    """Wait until main UI & initial API calls settle before running disk-heavy backup & sync."""
+    try:
+        await asyncio.sleep(5)
+        await asyncio.to_thread(_run_startup_backup)
+    except asyncio.CancelledError:
+        return
+
+
+async def _delete_approval_poller_loop():
+    """Poll Owner Dashboard every 15s while there are pending delete approval requests."""
+    from backend.database import get_db
+    from backend.routes.articles import execute_approved_delete_requests
+
+    while True:
+        try:
+            await asyncio.sleep(15)
+            has_pending = await asyncio.to_thread(
+                lambda: bool(
+                    get_db().execute("SELECT 1 FROM delete_requests WHERE status = 'pending' LIMIT 1").fetchone()
+                )
+            )
+            if has_pending:
+                await execute_approved_delete_requests()
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            logger.warning(f"[OWNER DELETE SYNC] Poller error: {e}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Initializing database and application services...")
     init_db()
-    backup_task = asyncio.create_task(asyncio.to_thread(_run_startup_backup))
+    backup_task = asyncio.create_task(_deferred_startup_tasks())
     scheduler_task = asyncio.create_task(_reminder_scheduler_loop())
+    delete_poller_task = asyncio.create_task(_delete_approval_poller_loop())
     logger.info("Application ready.")
     try:
         yield
@@ -113,6 +146,7 @@ async def lifespan(app: FastAPI):
         if not backup_task.done():
             backup_task.cancel()
         scheduler_task.cancel()
+        delete_poller_task.cancel()
 
 
 # ---------------------------------------------------------------------------
@@ -136,6 +170,21 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "HEAD"],
     allow_headers=["*"],
 )
+class _SelectiveGZipMiddleware:
+    """Apply GZip compression to normal HTTP responses while bypassing SSE streams."""
+
+    def __init__(self, app, minimum_size: int = 512) -> None:
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] == "http" and scope.get("path", "").startswith("/api/events"):
+            await self.app(scope, receive, send)
+            return
+        await self.gzip(scope, receive, send)
+
+
+app.add_middleware(_SelectiveGZipMiddleware, minimum_size=512)
 
 
 # ---------------------------------------------------------------------------

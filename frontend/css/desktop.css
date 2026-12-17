@@ -353,6 +353,18 @@
   flex-wrap: wrap;
 }
 
+.stage-chips-group {
+  width: 100%;
+}
+
+.stage-alert-chips {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .chips-label {
   font-size: 0.72rem;
   font-weight: 600;
@@ -437,6 +449,34 @@
 .filter-chip.stage-chip-not-returned.active .not-returned-count-badge {
   background: #FFFFFF;
   color: #DC2626;
+}
+
+.filter-chip.stage-chip-not-picked-up {
+  color: #B45309;
+  border-color: #FDE68A;
+  background: #FFFBEB;
+}
+
+.filter-chip.stage-chip-not-picked-up:hover {
+  background: #FEF3C7;
+  border-color: #F59E0B;
+  color: #92400E;
+}
+
+.filter-chip.stage-chip-not-picked-up.active {
+  background: #D97706;
+  border-color: #D97706;
+  color: #FFFFFF;
+}
+
+.not-picked-up-count-badge {
+  background: #D97706;
+  color: #FFFFFF;
+}
+
+.filter-chip.stage-chip-not-picked-up.active .not-picked-up-count-badge {
+  background: #FFFFFF;
+  color: #D97706;
 }
 
 .card-date-item.card-date-overdue {

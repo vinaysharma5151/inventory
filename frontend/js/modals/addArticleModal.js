@@ -12,15 +12,7 @@ import { api } from '../api.js';
 import { compressToMediumResolution } from '../imageUtils.js';
 import { showToast } from '../toast.js';
 import { openWhatsAppBillModal } from './whatsappModal.js';
-
-function escapeHtml(str) {
-  if (!str) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+import { escapeHtml } from '../utils.js';
 
 /**
  * Opens the Add Garment modal for desktop.
@@ -132,27 +124,17 @@ export function openAddArticleModal(onCreated, shopName = 'Bhavi') {
           </div>
 
           <div class="jewellery-body-content" id="add-jewel-body" style="display: none;">
-            <label class="input-label" style="font-size: 0.74rem;">Select Jewellery Set Type</label>
-            <div class="jewel-chips-grid" id="add-jewel-chips">
-              <button type="button" class="jewel-select-chip active" data-val="Full Bridal Set">Full Bridal Set</button>
-              <button type="button" class="jewel-select-chip" data-val="Choker & Necklace">Choker &amp; Necklace</button>
-              <button type="button" class="jewel-select-chip" data-val="Matha Patti & Nath">Matha Patti &amp; Nath</button>
-              <button type="button" class="jewel-select-chip" data-val="Earrings & Tikka">Earrings &amp; Tikka</button>
-              <button type="button" class="jewel-select-chip" data-val="Other / Custom">Other / Custom</button>
+            <label class="input-label" style="font-size: 0.74rem;">Jewellery Photo</label>
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <button type="button" class="btn btn-outline btn-sm" id="add-jewel-photo-btn">
+                ${renderIcon('image', { size: 15 })} Upload Jewellery Photo
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm" id="add-jewel-photo-clear" style="display: none;">
+                ${renderIcon('x', { size: 14 })} Remove
+              </button>
             </div>
-            <div>
-              <input type="text" id="add-jewel-desc" class="input-field" placeholder="Jewellery description / set code..." value="Full Bridal Set" style="font-size: 0.85rem;" />
-            </div>
-            <div>
-              <label class="input-label" for="add-jewel-price" style="font-size: 0.74rem;">Jewellery Rental Extra Price (₹) *</label>
-              <div class="currency-input-container">
-                <span class="currency-symbol-prefix">₹</span>
-                <input type="number" id="add-jewel-price" min="0" step="100" class="input-field" placeholder="e.g. 3000" value="0" />
-              </div>
-              <div style="font-size: 0.72rem; color: #8C6A2A; margin-top: 3px;" id="add-jewel-calc-hint">
-                💡 Automatically added to total rental price.
-              </div>
-            </div>
+            <img id="add-jewel-photo-preview" alt="Jewellery Preview" style="display: none; max-width: 100%; max-height: 140px; object-fit: contain; border-radius: 6px; border: 1px solid var(--border-light, #E5E7EB); background: #fff; margin-top: 8px;" />
+            <input type="file" id="add-jewel-photo-input" accept="image/*" style="display: none;" />
           </div>
         </div>
 
@@ -234,22 +216,22 @@ export function openAddArticleModal(onCreated, shopName = 'Bhavi') {
     }
   });
 
-  // Jewellery Add-on Toggle and Presets
+  // Jewellery Add-on Toggle & Photo
   const jewelBox = modalEl.querySelector('#add-jewel-box');
   const jewelToggle = modalEl.querySelector('#add-toggle-jewel');
   const jewelBody = modalEl.querySelector('#add-jewel-body');
-  const jewelChips = modalEl.querySelectorAll('#add-jewel-chips .jewel-select-chip');
-  const jewelDescInput = modalEl.querySelector('#add-jewel-desc');
-  const jewelPriceInput = modalEl.querySelector('#add-jewel-price');
   const jewelHeader = modalEl.querySelector('#add-jewel-toggle-header');
+  const jewelPhotoBtn = modalEl.querySelector('#add-jewel-photo-btn');
+  const jewelPhotoClearBtn = modalEl.querySelector('#add-jewel-photo-clear');
+  const jewelPhotoPreview = modalEl.querySelector('#add-jewel-photo-preview');
+  const jewelPhotoInput = modalEl.querySelector('#add-jewel-photo-input');
+  let jewelPhotoBlob = null;
+  let jewelPhotoUrl = null;
 
   const updateJewelState = () => {
     if (jewelToggle.checked) {
       jewelBox.classList.add('active');
       jewelBody.style.display = 'flex';
-      if (!jewelPriceInput.value || parseFloat(jewelPriceInput.value) === 0) {
-        jewelPriceInput.focus();
-      }
     } else {
       jewelBox.classList.remove('active');
       jewelBody.style.display = 'none';
@@ -264,19 +246,28 @@ export function openAddArticleModal(onCreated, shopName = 'Bhavi') {
     }
   });
 
-  jewelChips.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      jewelChips.forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      const val = btn.dataset.val;
-      if (val === 'Other / Custom') {
-        jewelDescInput.value = '';
-        jewelDescInput.placeholder = 'Enter jewellery details (e.g. Kundan Set #12)...';
-        jewelDescInput.focus();
-      } else {
-        jewelDescInput.value = val;
-      }
-    });
+  jewelPhotoBtn?.addEventListener('click', () => jewelPhotoInput?.click());
+  jewelPhotoClearBtn?.addEventListener('click', () => {
+    jewelPhotoBlob = null;
+    if (jewelPhotoUrl) { URL.revokeObjectURL(jewelPhotoUrl); jewelPhotoUrl = null; }
+    if (jewelPhotoPreview) { jewelPhotoPreview.src = ''; jewelPhotoPreview.style.display = 'none'; }
+    if (jewelPhotoClearBtn) jewelPhotoClearBtn.style.display = 'none';
+    if (jewelPhotoInput) jewelPhotoInput.value = '';
+  });
+  jewelPhotoInput?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressToMediumResolution(file);
+      if (!compressed) return;
+      if (jewelPhotoUrl) URL.revokeObjectURL(jewelPhotoUrl);
+      jewelPhotoBlob = compressed;
+      jewelPhotoUrl = URL.createObjectURL(compressed);
+      if (jewelPhotoPreview) { jewelPhotoPreview.src = jewelPhotoUrl; jewelPhotoPreview.style.display = 'block'; }
+      if (jewelPhotoClearBtn) jewelPhotoClearBtn.style.display = 'inline-flex';
+    } catch (_) {
+      showToast('Failed to process jewellery photo', 'error');
+    }
   });
 
   // Photo dropzone handling
@@ -321,11 +312,10 @@ export function openAddArticleModal(onCreated, shopName = 'Bhavi') {
       return;
     }
 
-    const garmentPrice = parseFloat(modalEl.querySelector('#add-price').value) || 0;
-    const hasJewel = jewelToggle.checked ? 1 : 0;
-    const jewelPrice = hasJewel ? (parseFloat(jewelPriceInput.value) || 0) : 0;
-    const jewelDetails = hasJewel ? (jewelDescInput.value.trim() || 'Full Bridal Set') : '';
-    const totalPrice = garmentPrice + jewelPrice;
+    const totalPrice = parseFloat(modalEl.querySelector('#add-price').value) || 0;
+    const hasJewel = (jewelToggle.checked || Boolean(jewelPhotoBlob)) ? 1 : 0;
+    const jewelPrice = 0;
+    const jewelDetails = '';
 
     const advance = parseFloat(modalEl.querySelector('#add-advance').value) || 0;
     const balance = Math.max(0, totalPrice - advance);
@@ -347,6 +337,9 @@ export function openAddArticleModal(onCreated, shopName = 'Bhavi') {
     formData.append('has_jewellery', hasJewel);
     formData.append('jewellery_details', jewelDetails);
     formData.append('jewellery_price', jewelPrice);
+    if (jewelPhotoBlob) {
+      formData.append('jewellery_photo', jewelPhotoBlob, `${finalId}_jewellery.jpg`);
+    }
     formData.append('customer_name', modalEl.querySelector('#add-customer-name').value.trim());
     formData.append('customer_phone', modalEl.querySelector('#add-customer-phone').value.trim());
     const addAltPhoneEl = modalEl.querySelector('#add-customer-alt-phone');

@@ -1,16 +1,25 @@
 /**
  * ownerSyncModal.js — Set Owner Dashboard Password & View Shop Login Info.
  *
- * Replaces manual API-key configuration with Shop Name (username) + Owner Password.
+ * Shows the Shop Name as the Owner Portal Username and sends password updates
+ * directly to the backend -> Owner Dashboard server.
  */
 
-import { request } from '../api.js?v=12';
+import { API_BASE } from '../api.js?v=12';
 import { openModal } from '../modal.js';
 import { showToast } from '../toast.js';
 
-function formatMoney(val) {
-  const num = Number(val || 0);
-  return '₹' + num.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+async function apiJson(path, options = {}) {
+  const res = await fetch(`${API_BASE}${path}`, {
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.detail || `Request failed (HTTP ${res.status})`);
+  }
+  return data;
 }
 
 export async function openOwnerSyncModal() {
@@ -23,28 +32,20 @@ export async function openOwnerSyncModal() {
 
   content.innerHTML = `
     <div style="border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px; background: #fafafa;">
-      <div style="font-size:0.82rem; color:#6b7280; margin-bottom:4px;">Owner Portal Login Username (Shop Name)</div>
-      <div id="os-shop-name" style="font-size:1.05rem; font-weight:700; color:#111827;">Loading...</div>
+      <div style="font-size:0.8rem; color:#6b7280; text-transform:uppercase; font-weight:600; margin-bottom:4px;">Username (Shop Name)</div>
+      <div id="os-shop-name" style="font-size:1.1rem; font-weight:700; color:#111827;">Loading...</div>
       <div id="os-portal-url" style="font-size:0.78rem; color:#6b7280; margin-top:4px;"></div>
     </div>
 
     <div style="border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px;">
-      <strong style="font-size:0.95rem; display:block; margin-bottom:6px;">Owner Dashboard Password</strong>
+      <strong style="font-size:0.95rem; display:block; margin-bottom:6px;">Change Owner Dashboard Password</strong>
       <p id="os-pw-hint" style="font-size:0.82rem; color:#6b7280; margin-bottom:10px;"></p>
       <form id="os-pw-form" style="display:flex; gap:8px;">
-        <input type="password" id="os-pw-input" minlength="6" placeholder="New Owner Password (min 6 chars)" required
+        <input type="password" id="os-pw-input" minlength="6" placeholder="New Password (min 6 chars)" required
           style="flex:1; padding:8px 10px; border:1px solid #d1d5db; border-radius:8px; font-size:0.9rem;" />
-        <button type="submit" id="os-pw-save-btn" class="btn btn-gold btn-sm">Save &amp; Sync</button>
+        <button type="submit" id="os-pw-save-btn" class="btn btn-gold btn-sm">Update Password</button>
       </form>
-    </div>
-
-    <div style="border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-        <strong style="font-size:0.95rem;">Live Shop &amp; Cash Summary</strong>
-        <button type="button" id="os-sync-stats-btn" class="btn btn-outline btn-sm">Sync Now</button>
-      </div>
-      <div id="os-preview-stats" style="display:grid; grid-template-columns:1fr 1fr; gap:8px; font-size:0.86rem;"></div>
-      <p id="os-sync-result" style="font-size:0.82rem; color:#15803d; margin-top:8px; display:none;"></p>
+      <p id="os-pw-status" style="font-size:0.82rem; margin-top:8px; display:none;"></p>
     </div>
   `;
 
@@ -56,44 +57,18 @@ export async function openOwnerSyncModal() {
   const pwForm = content.querySelector('#os-pw-form');
   const pwInput = content.querySelector('#os-pw-input');
   const pwSaveBtn = content.querySelector('#os-pw-save-btn');
-  const syncStatsBtn = content.querySelector('#os-sync-stats-btn');
-  const previewEl = content.querySelector('#os-preview-stats');
-  const syncResultEl = content.querySelector('#os-sync-result');
-
-  function renderPreview(s) {
-    previewEl.replaceChildren();
-    if (!s) return;
-    const rows = [
-      ['Cash Collected', formatMoney(s.total_advance_collected)],
-      ['Balance Due', formatMoney(s.pending_balance)],
-      ['Today Pickups', String(s.todays_pickups ?? 0)],
-      ['Today Returns', String(s.todays_returns ?? 0)],
-    ];
-    for (const [label, val] of rows) {
-      const box = document.createElement('div');
-      box.style.cssText = 'background:#f9fafb; border:1px solid #e5e7eb; border-radius:8px; padding:8px 10px;';
-      const l = document.createElement('div');
-      l.style.cssText = 'font-size:0.76rem; color:#6b7280;';
-      l.textContent = label;
-      const v = document.createElement('div');
-      v.style.cssText = 'font-weight:700; color:#111827;';
-      v.textContent = val;
-      box.append(l, v);
-      previewEl.appendChild(box);
-    }
-  }
+  const pwStatusEl = content.querySelector('#os-pw-status');
 
   async function loadConfig() {
     try {
-      const cfg = await request('/owner-sync/config');
+      const cfg = await apiJson('/owner-sync/config');
       shopNameEl.textContent = cfg.shop_name || '(Shop Name not set yet)';
       portalUrlEl.textContent = `Owner Portal: ${cfg.dashboard_url}`;
       if (cfg.password_customized) {
-        pwHintEl.textContent = 'Your custom Owner Password is active. Enter a new one below to change it.';
+        pwHintEl.textContent = 'Custom Owner Password is active. Enter a new password below to change it.';
       } else {
         pwHintEl.textContent = `Default password "${cfg.default_password_hint || 'owner123'}" is active. Set a custom password below.`;
       }
-      renderPreview(cfg.preview_stats);
     } catch (err) {
       shopNameEl.textContent = err.message || 'Unable to load config.';
     }
@@ -102,34 +77,25 @@ export async function openOwnerSyncModal() {
   pwForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     pwSaveBtn.disabled = true;
+    pwStatusEl.style.display = 'block';
+    pwStatusEl.style.color = '#6b7280';
+    pwStatusEl.textContent = 'Sending new password to Owner Dashboard server...';
     try {
-      await request('/owner-sync/password', {
+      await apiJson('/owner-sync/password', {
         method: 'POST',
         body: JSON.stringify({ password: pwInput.value }),
       });
       pwInput.value = '';
-      showToast('Owner password updated & shop synced!', 'success');
+      pwStatusEl.style.color = '#15803d';
+      pwStatusEl.textContent = 'Password updated on server! Old password is now disabled.';
+      showToast('Owner password updated & synced to server!', 'success');
       await loadConfig();
     } catch (err) {
+      pwStatusEl.style.color = '#dc2626';
+      pwStatusEl.textContent = err.message || 'Failed to update password.';
       showToast(err.message || 'Failed to update password', 'error');
     } finally {
       pwSaveBtn.disabled = false;
-    }
-  });
-
-  syncStatsBtn.addEventListener('click', async () => {
-    syncStatsBtn.disabled = true;
-    syncResultEl.style.display = 'none';
-    try {
-      const res = await request('/owner-sync/stats', { method: 'POST' });
-      showToast('Synced to Owner Dashboard!', 'success');
-      syncResultEl.textContent = `Synced ${res.synced_bookings ?? 0} booking(s) for "${res.shop_name}".`;
-      syncResultEl.style.display = 'block';
-      await loadConfig();
-    } catch (err) {
-      showToast(err.message || 'Sync failed', 'error');
-    } finally {
-      syncStatsBtn.disabled = false;
     }
   });
 

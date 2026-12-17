@@ -119,6 +119,25 @@ CREATE TABLE IF NOT EXISTS synced_bookings (
 
 CREATE INDEX IF NOT EXISTS idx_synced_bookings_shop_status
     ON synced_bookings(shop_id, status);
+
+CREATE TABLE IF NOT EXISTS delete_requests (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    shop_id       INTEGER NOT NULL,
+    local_id      INTEGER NOT NULL,
+    article_id    TEXT    NOT NULL,
+    title         TEXT    DEFAULT '',
+    customer_name TEXT    DEFAULT '',
+    price         REAL    DEFAULT 0,
+    requested_by  TEXT    DEFAULT 'Staff',
+    reason        TEXT    DEFAULT '',
+    status        TEXT    DEFAULT 'pending', -- pending, approved, rejected, completed
+    created_at    TEXT    NOT NULL,
+    resolved_at   TEXT    DEFAULT '',
+    FOREIGN KEY(shop_id) REFERENCES shops(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_delete_requests_shop_status
+    ON delete_requests(shop_id, status);
 """
 
 

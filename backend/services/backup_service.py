@@ -18,21 +18,9 @@ import shutil
 
 from backend.config import BACKUPS_DIR, CSV_BACKUP_PATH, DATA_DIR, DB_PATH
 from backend.database import get_db
+from backend.services.export_service import resolve_clean_title, sanitize_csv_cell
 
 logger = logging.getLogger("lehenga_backend")
-
-
-def sanitize_csv_cell(value) -> str:
-    """
-    Prevent CSV Formula Injection attacks in Excel and LibreOffice.
-    Prepends an apostrophe if the value starts with formula characters (=, +, -, @).
-    """
-    if value is None:
-        return ""
-    s = str(value).strip()
-    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
-        return f"'{s}"
-    return s
 
 
 def create_database_backup() -> str:
@@ -86,24 +74,15 @@ def update_inventory_csv_backup() -> dict:
         "Customer Name", "Customer Phone", "Customer Alt Phone", "Customer Address",
         "Booking Date", "Pickup Date", "Return Date",
         "Rental Price (₹)", "Advance Paid (₹)", "Balance Due (₹)",
-        "Matching Jewellery", "Jewellery Details", "Jewellery Price (₹)",
+        "Matching Jewellery",
         "Notes / Audit History", "Created At", "Updated At",
     ]
 
     csv_data = []
     for r in rows:
         a = dict(r)
-        raw_t = str(a.get("title") or "").strip()
-        cust_n = str(a.get("customer_name") or "").strip()
-        cat_n = str(a.get("category") or "Bridal").strip() or "Bridal"
-        if not raw_t or raw_t.startswith("Booking –") or raw_t.startswith("Booking -") or (cust_n and raw_t.lower() == cust_n.lower()):
-            clean_t = cat_n
-        else:
-            clean_t = raw_t
-
-        has_j = int(a.get("has_jewellery") or 0) == 1
-        j_details = str(a.get("jewellery_details") or "Yes") if has_j else "No"
-        j_price = a.get("jewellery_price") if has_j else 0
+        clean_t, cat_n = resolve_clean_title(a)
+        has_j = int(a.get("has_jewellery") or 0) == 1 or bool(a.get("jewellery_image_path"))
 
         csv_data.append([
             sanitize_csv_cell(a.get("id")),
@@ -121,8 +100,6 @@ def update_inventory_csv_backup() -> dict:
             sanitize_csv_cell(a.get("advance_amount") or 0),
             sanitize_csv_cell(a.get("balance_amount") or 0),
             sanitize_csv_cell("Yes" if has_j else "No"),
-            sanitize_csv_cell(j_details),
-            sanitize_csv_cell(j_price),
             sanitize_csv_cell(a.get("notes") or ""),
             sanitize_csv_cell(a.get("created_at") or ""),
             sanitize_csv_cell(a.get("updated_at") or ""),

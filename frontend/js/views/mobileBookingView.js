@@ -15,21 +15,7 @@ import { initMobileCamera } from './mobile/mobileCamera.js';
 import { initPaymentCalculator } from './mobile/paymentCalculator.js';
 import { initSubmitOverlay } from './mobile/mobileSubmitOverlay.js';
 import { compressToMediumResolution } from '../imageUtils.js';
-
-function escapeHtml(str) {
-  if (!str) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-const getISODate = (offsetDays = 0) => {
-  const d = new Date();
-  d.setDate(d.getDate() + offsetDays);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
+import { escapeHtml, getTodayISO as getISODate } from '../utils.js';
 
 export function createMobileBookingView(containerEl, state) {
   let shopName = state.shopName || localStorage.getItem('app_shop_name') || 'Bhavi';
@@ -44,6 +30,10 @@ export function createMobileBookingView(containerEl, state) {
   let editingArticle = null;
   let aadhaarPhotoBlob = null;
   let aadhaarPreviewUrl = null;
+  let aadhaarBackPhotoBlob = null;
+  let aadhaarBackPreviewUrl = null;
+  let jewelPhotoBlob = null;
+  let jewelPreviewUrl = null;
 
   const renderMain = () => {
     containerEl.innerHTML = `
@@ -262,26 +252,41 @@ export function createMobileBookingView(containerEl, state) {
               </div>
 
               <div class="jewellery-body-content" id="m-jewel-body" style="display: none;">
-                <label class="input-label" style="font-size: 0.74rem;">Select Jewellery Set Type</label>
-                <div class="jewel-chips-grid" id="m-jewel-chips">
-                  <button type="button" class="jewel-select-chip active" data-val="Full Bridal Set">Full Bridal Set</button>
-                  <button type="button" class="jewel-select-chip" data-val="Choker & Necklace">Choker &amp; Necklace</button>
-                  <button type="button" class="jewel-select-chip" data-val="Matha Patti & Nath">Matha Patti &amp; Nath</button>
-                  <button type="button" class="jewel-select-chip" data-val="Earrings & Tikka">Earrings &amp; Tikka</button>
-                  <button type="button" class="jewel-select-chip" data-val="Other / Custom">Other / Custom</button>
-                </div>
-                <div>
-                  <input type="text" id="m-jewel-desc" class="input-field" placeholder="Jewellery description / set code..." value="Full Bridal Set" style="font-size: 0.85rem;" />
-                </div>
-                <div>
-                  <label class="input-label" for="m-jewel-price" style="font-size: 0.74rem;">Jewellery Rental Extra Price (₹) *</label>
-                  <div class="currency-input-container">
-                    <span class="currency-symbol-prefix">₹</span>
-                    <input type="number" id="m-jewel-price" min="0" step="100" class="input-field" placeholder="e.g. 3000" value="0" />
+                <div class="aadhaar-photo-section" style="margin-top: 0;">
+                  <label class="input-label">Jewellery Photo</label>
+                  <span class="mobile-field-hint">Snap or upload photo of the matching jewellery</span>
+
+                  <div id="m-jewel-photo-empty" class="aadhaar-upload-actions">
+                    <button type="button" id="btn-m-jewel-photo-camera" class="btn btn-outline btn-sm aadhaar-action-btn">
+                      ${renderIcon('camera', { size: 16 })}
+                      <span>Take Jewellery Photo</span>
+                    </button>
+                    <button type="button" id="btn-m-jewel-photo-gallery" class="btn btn-outline btn-sm aadhaar-action-btn">
+                      ${renderIcon('image', { size: 16 })}
+                      <span>From Gallery</span>
+                    </button>
                   </div>
-                  <div style="font-size: 0.72rem; color: #8C6A2A; margin-top: 3px;" id="m-jewel-calc-hint">
-                    💡 Added to article price for total bill.
+
+                  <div id="m-jewel-photo-preview-wrap" class="aadhaar-preview-wrap" style="display: none;">
+                    <img id="m-jewel-photo-preview-img" class="aadhaar-preview-img" alt="Matching Jewellery Preview" />
+                    <div class="aadhaar-preview-controls">
+                      <button type="button" id="btn-m-jewel-photo-retake" class="btn btn-outline btn-xs aadhaar-ctrl-btn">
+                        ${renderIcon('camera', { size: 14 })}
+                        <span>Retake</span>
+                      </button>
+                      <button type="button" id="btn-m-jewel-photo-replace-gallery" class="btn btn-outline btn-xs aadhaar-ctrl-btn">
+                        ${renderIcon('image', { size: 14 })}
+                        <span>Gallery</span>
+                      </button>
+                      <button type="button" id="btn-m-jewel-photo-clear" class="btn btn-ghost btn-xs aadhaar-ctrl-btn aadhaar-clear-btn" title="Remove Jewellery Photo">
+                        ${renderIcon('x', { size: 14 })}
+                        <span>Remove</span>
+                      </button>
+                    </div>
                   </div>
+
+                  <input type="file" id="m-jewel-photo-camera-input" accept="image/*" capture="environment" style="display: none;" />
+                  <input type="file" id="m-jewel-photo-gallery-input" accept="image/*" style="display: none;" />
                 </div>
               </div>
             </div>
@@ -397,15 +402,15 @@ export function createMobileBookingView(containerEl, state) {
                 </div>
               </div>
 
-              <!-- Aadhaar Card Photo -->
+              <!-- Aadhaar Card Photo (Front) -->
               <div class="aadhaar-photo-section">
-                <label class="input-label">Aadhaar Card Photo (Optional)</label>
-                <span class="mobile-field-hint">Snap or upload customer's Aadhaar ID card</span>
+                <label class="input-label">Aadhaar Card Front Photo (Optional)</label>
+                <span class="mobile-field-hint">Snap or upload front side of customer's Aadhaar card</span>
 
                 <div id="m-aadhaar-empty" class="aadhaar-upload-actions">
                   <button type="button" id="btn-m-aadhaar-camera" class="btn btn-outline btn-sm aadhaar-action-btn">
                     ${renderIcon('camera', { size: 16 })}
-                    <span>Take Aadhaar Photo</span>
+                    <span>Take Front Photo</span>
                   </button>
                   <button type="button" id="btn-m-aadhaar-gallery" class="btn btn-outline btn-sm aadhaar-action-btn">
                     ${renderIcon('image', { size: 16 })}
@@ -414,7 +419,7 @@ export function createMobileBookingView(containerEl, state) {
                 </div>
 
                 <div id="m-aadhaar-preview-wrap" class="aadhaar-preview-wrap" style="display: none;">
-                  <img id="m-aadhaar-preview-img" class="aadhaar-preview-img" alt="Customer Aadhaar Card Preview" />
+                  <img id="m-aadhaar-preview-img" class="aadhaar-preview-img" alt="Customer Aadhaar Card Front Preview" />
                   <div class="aadhaar-preview-controls">
                     <button type="button" id="btn-m-aadhaar-retake" class="btn btn-outline btn-xs aadhaar-ctrl-btn">
                       ${renderIcon('camera', { size: 14 })}
@@ -424,7 +429,7 @@ export function createMobileBookingView(containerEl, state) {
                       ${renderIcon('image', { size: 14 })}
                       <span>Gallery</span>
                     </button>
-                    <button type="button" id="btn-m-aadhaar-clear" class="btn btn-ghost btn-xs aadhaar-ctrl-btn aadhaar-clear-btn" title="Remove Aadhaar Photo">
+                    <button type="button" id="btn-m-aadhaar-clear" class="btn btn-ghost btn-xs aadhaar-ctrl-btn aadhaar-clear-btn" title="Remove Aadhaar Front Photo">
                       ${renderIcon('x', { size: 14 })}
                       <span>Remove</span>
                     </button>
@@ -433,6 +438,44 @@ export function createMobileBookingView(containerEl, state) {
 
                 <input type="file" id="m-aadhaar-camera-input" accept="image/*" capture="environment" style="display: none;" />
                 <input type="file" id="m-aadhaar-gallery-input" accept="image/*" style="display: none;" />
+              </div>
+
+              <!-- Aadhaar Card Photo (Back) -->
+              <div class="aadhaar-photo-section" style="margin-top: 12px;">
+                <label class="input-label">Aadhaar Card Back Side Photo (Optional)</label>
+                <span class="mobile-field-hint">Snap or upload back side of customer's Aadhaar card</span>
+
+                <div id="m-aadhaar-back-empty" class="aadhaar-upload-actions">
+                  <button type="button" id="btn-m-aadhaar-back-camera" class="btn btn-outline btn-sm aadhaar-action-btn">
+                    ${renderIcon('camera', { size: 16 })}
+                    <span>Take Back Side Photo</span>
+                  </button>
+                  <button type="button" id="btn-m-aadhaar-back-gallery" class="btn btn-outline btn-sm aadhaar-action-btn">
+                    ${renderIcon('image', { size: 16 })}
+                    <span>From Gallery</span>
+                  </button>
+                </div>
+
+                <div id="m-aadhaar-back-preview-wrap" class="aadhaar-preview-wrap" style="display: none;">
+                  <img id="m-aadhaar-back-preview-img" class="aadhaar-preview-img" alt="Customer Aadhaar Card Back Preview" />
+                  <div class="aadhaar-preview-controls">
+                    <button type="button" id="btn-m-aadhaar-back-retake" class="btn btn-outline btn-xs aadhaar-ctrl-btn">
+                      ${renderIcon('camera', { size: 14 })}
+                      <span>Retake</span>
+                    </button>
+                    <button type="button" id="btn-m-aadhaar-back-replace-gallery" class="btn btn-outline btn-xs aadhaar-ctrl-btn">
+                      ${renderIcon('image', { size: 14 })}
+                      <span>Gallery</span>
+                    </button>
+                    <button type="button" id="btn-m-aadhaar-back-clear" class="btn btn-ghost btn-xs aadhaar-ctrl-btn aadhaar-clear-btn" title="Remove Aadhaar Back Photo">
+                      ${renderIcon('x', { size: 14 })}
+                      <span>Remove</span>
+                    </button>
+                  </div>
+                </div>
+
+                <input type="file" id="m-aadhaar-back-camera-input" accept="image/*" capture="environment" style="display: none;" />
+                <input type="file" id="m-aadhaar-back-gallery-input" accept="image/*" style="display: none;" />
               </div>
             </div>
           </div>
@@ -476,11 +519,6 @@ export function createMobileBookingView(containerEl, state) {
     const custAddrInput = containerEl.querySelector('#m-cust-addr');
     const custAadhaarInput = containerEl.querySelector('#m-cust-aadhaar');
     const aadhaarErrorEl = containerEl.querySelector('#m-aadhaar-error');
-    const aadhaarEmptyEl = containerEl.querySelector('#m-aadhaar-empty');
-    const aadhaarPreviewWrap = containerEl.querySelector('#m-aadhaar-preview-wrap');
-    const aadhaarPreviewImg = containerEl.querySelector('#m-aadhaar-preview-img');
-    const aadhaarCameraInput = containerEl.querySelector('#m-aadhaar-camera-input');
-    const aadhaarGalleryInput = containerEl.querySelector('#m-aadhaar-gallery-input');
     const priceInput = containerEl.querySelector('#m-price-input');
     const advanceInput = containerEl.querySelector('#m-advance-input');
     const submitBtn = containerEl.querySelector('#btn-submit-booking');
@@ -577,9 +615,6 @@ export function createMobileBookingView(containerEl, state) {
       if (jewelToggle.checked) {
         jewelBox.classList.add('active');
         jewelBody.style.display = 'flex';
-        if (!jewelPriceInput.value || parseFloat(jewelPriceInput.value) === 0) {
-          jewelPriceInput.focus();
-        }
       } else {
         jewelBox.classList.remove('active');
         jewelBody.style.display = 'none';
@@ -594,26 +629,6 @@ export function createMobileBookingView(containerEl, state) {
         jewelToggle.checked = !jewelToggle.checked;
         updateJewelState();
       }
-    });
-
-    jewelChips.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        jewelChips.forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
-        const val = btn.dataset.val;
-        if (val === 'Other / Custom') {
-          jewelDescInput.value = '';
-          jewelDescInput.placeholder = 'Enter jewellery details...';
-          jewelDescInput.focus();
-        } else {
-          jewelDescInput.value = val;
-        }
-      });
-    });
-
-    jewelPriceInput.addEventListener('input', () => {
-      paymentController?.update();
-      updateSubmitState();
     });
 
     custNameInput.addEventListener('input', () => updateSubmitState());
@@ -662,59 +677,104 @@ export function createMobileBookingView(containerEl, state) {
       });
     }
 
-    const showAadhaarPreview = (src, isBlob = false) => {
-      if (!aadhaarPreviewWrap || !aadhaarPreviewImg || !aadhaarEmptyEl) return;
-      if (aadhaarPreviewUrl && !isBlob) {
-        URL.revokeObjectURL(aadhaarPreviewUrl);
-        aadhaarPreviewUrl = null;
-      }
-      aadhaarPreviewImg.src = src;
-      aadhaarEmptyEl.style.display = 'none';
-      aadhaarPreviewWrap.style.display = 'flex';
+    const createAadhaarPhotoSlot = (prefix, getBlob, setBlob, getUrl, setUrl) => {
+      const emptyEl = containerEl.querySelector(`#m-${prefix}-empty`);
+      const previewWrap = containerEl.querySelector(`#m-${prefix}-preview-wrap`);
+      const previewImg = containerEl.querySelector(`#m-${prefix}-preview-img`);
+      const cameraInput = containerEl.querySelector(`#m-${prefix}-camera-input`);
+      const galleryInput = containerEl.querySelector(`#m-${prefix}-gallery-input`);
+
+      const showPreview = (src, isBlob = false) => {
+        if (!previewWrap || !previewImg || !emptyEl) return;
+        const prevUrl = getUrl();
+        if (prevUrl && !isBlob) {
+          URL.revokeObjectURL(prevUrl);
+          setUrl(null);
+        }
+        previewImg.src = src;
+        emptyEl.style.display = 'none';
+        previewWrap.style.display = 'flex';
+      };
+
+      const clear = () => {
+        setBlob(null);
+        const prevUrl = getUrl();
+        if (prevUrl) {
+          URL.revokeObjectURL(prevUrl);
+          setUrl(null);
+        }
+        if (previewImg) previewImg.src = '';
+        if (previewWrap) previewWrap.style.display = 'none';
+        if (emptyEl) emptyEl.style.display = 'grid';
+        if (cameraInput) cameraInput.value = '';
+        if (galleryInput) galleryInput.value = '';
+      };
+
+      const handleFile = async (file) => {
+        if (!file) return;
+        try {
+          const compressed = await compressToMediumResolution(file);
+          if (!compressed) return;
+          const prevUrl = getUrl();
+          if (prevUrl) URL.revokeObjectURL(prevUrl);
+          setBlob(compressed);
+          const nextUrl = URL.createObjectURL(compressed);
+          setUrl(nextUrl);
+          showPreview(nextUrl, true);
+        } catch (err) {
+          console.error(`Failed to process ${prefix} image:`, err);
+          showToast('Could not process Aadhaar photo. Try another image.', 'error');
+        }
+      };
+
+      containerEl.querySelector(`#btn-m-${prefix}-camera`)?.addEventListener('click', () => cameraInput?.click());
+      containerEl.querySelector(`#btn-m-${prefix}-retake`)?.addEventListener('click', () => cameraInput?.click());
+      containerEl.querySelector(`#btn-m-${prefix}-gallery`)?.addEventListener('click', () => galleryInput?.click());
+      containerEl.querySelector(`#btn-m-${prefix}-replace-gallery`)?.addEventListener('click', () => galleryInput?.click());
+      containerEl.querySelector(`#btn-m-${prefix}-clear`)?.addEventListener('click', clear);
+
+      cameraInput?.addEventListener('change', (e) => {
+        const file = e.target.files?.[0];
+        if (file) handleFile(file);
+      });
+      galleryInput?.addEventListener('change', (e) => {
+        const file = e.target.files?.[0];
+        if (file) handleFile(file);
+      });
+
+      return { showPreview, clear };
     };
 
-    const clearAadhaarPhoto = () => {
-      aadhaarPhotoBlob = null;
-      if (aadhaarPreviewUrl) {
-        URL.revokeObjectURL(aadhaarPreviewUrl);
-        aadhaarPreviewUrl = null;
-      }
-      if (aadhaarPreviewImg) aadhaarPreviewImg.src = '';
-      if (aadhaarPreviewWrap) aadhaarPreviewWrap.style.display = 'none';
-      if (aadhaarEmptyEl) aadhaarEmptyEl.style.display = 'grid';
-      if (aadhaarCameraInput) aadhaarCameraInput.value = '';
-      if (aadhaarGalleryInput) aadhaarGalleryInput.value = '';
-    };
+    const aadhaarFrontSlot = createAadhaarPhotoSlot(
+      'aadhaar',
+      () => aadhaarPhotoBlob,
+      (v) => { aadhaarPhotoBlob = v; },
+      () => aadhaarPreviewUrl,
+      (v) => { aadhaarPreviewUrl = v; }
+    );
 
-    const handleAadhaarFileSelected = async (file) => {
-      if (!file) return;
-      try {
-        const compressed = await compressToMediumResolution(file);
-        if (!compressed) return;
-        if (aadhaarPreviewUrl) URL.revokeObjectURL(aadhaarPreviewUrl);
-        aadhaarPhotoBlob = compressed;
-        aadhaarPreviewUrl = URL.createObjectURL(compressed);
-        showAadhaarPreview(aadhaarPreviewUrl, true);
-      } catch (err) {
-        console.error('Failed to process Aadhaar image:', err);
-        showToast('Could not process Aadhaar photo. Try another image.', 'error');
-      }
-    };
+    const aadhaarBackSlot = createAadhaarPhotoSlot(
+      'aadhaar-back',
+      () => aadhaarBackPhotoBlob,
+      (v) => { aadhaarBackPhotoBlob = v; },
+      () => aadhaarBackPreviewUrl,
+      (v) => { aadhaarBackPreviewUrl = v; }
+    );
 
-    containerEl.querySelector('#btn-m-aadhaar-camera')?.addEventListener('click', () => aadhaarCameraInput?.click());
-    containerEl.querySelector('#btn-m-aadhaar-retake')?.addEventListener('click', () => aadhaarCameraInput?.click());
-    containerEl.querySelector('#btn-m-aadhaar-gallery')?.addEventListener('click', () => aadhaarGalleryInput?.click());
-    containerEl.querySelector('#btn-m-aadhaar-replace-gallery')?.addEventListener('click', () => aadhaarGalleryInput?.click());
-    containerEl.querySelector('#btn-m-aadhaar-clear')?.addEventListener('click', clearAadhaarPhoto);
+    const jewelPhotoSlot = createAadhaarPhotoSlot(
+      'jewel-photo',
+      () => jewelPhotoBlob,
+      (v) => { jewelPhotoBlob = v; },
+      () => jewelPreviewUrl,
+      (v) => { jewelPreviewUrl = v; }
+    );
 
-    aadhaarCameraInput?.addEventListener('change', (e) => {
-      const file = e.target.files?.[0];
-      if (file) handleAadhaarFileSelected(file);
-    });
-    aadhaarGalleryInput?.addEventListener('change', (e) => {
-      const file = e.target.files?.[0];
-      if (file) handleAadhaarFileSelected(file);
-    });
+    const showAadhaarPreview = aadhaarFrontSlot.showPreview;
+    const clearAadhaarPhoto = aadhaarFrontSlot.clear;
+    const showAadhaarBackPreview = aadhaarBackSlot.showPreview;
+    const clearAadhaarBackPhoto = aadhaarBackSlot.clear;
+    const showJewelPhotoPreview = jewelPhotoSlot.showPreview;
+    const clearJewelPhoto = jewelPhotoSlot.clear;
 
     // --- Search & Edit Mode Functions ---
     let searchStatusTimeout = null;
@@ -771,26 +831,18 @@ export function createMobileBookingView(containerEl, state) {
           }
         });
 
-        // 5. Populate Jewellery
-        const hasJewel = Number(article.has_jewellery || 0) === 1;
+        // 5. Populate Jewellery (photo only)
+        const hasJewel = Number(article.has_jewellery || 0) === 1 || Boolean(article.jewellery_image_path);
         if (jewelToggle) jewelToggle.checked = hasJewel;
-        if (jewelPriceInput) jewelPriceInput.value = hasJewel ? (article.jewellery_price || 0) : 0;
-        const jewelDesc = article.jewellery_details || 'Full Bridal Set';
-        if (jewelDescInput) jewelDescInput.value = jewelDesc;
-        jewelChips.forEach((btn) => {
-          if (btn.dataset.val === jewelDesc) {
-            btn.classList.add('active');
-          } else {
-            btn.classList.remove('active');
-          }
-        });
+        clearJewelPhoto();
+        if (article.jewellery_image_path) {
+          showJewelPhotoPreview(article.jewellery_image_path, false);
+        }
         updateJewelState();
 
         // 6. Populate Pricing & Advance
         const totalArticlePrice = parseFloat(article.price) || 0;
-        const jPrice = hasJewel ? (parseFloat(article.jewellery_price) || 0) : 0;
-        const garmentP = Math.max(0, totalArticlePrice - jPrice);
-        if (priceInput) priceInput.value = garmentP > 0 ? garmentP : totalArticlePrice;
+        if (priceInput) priceInput.value = totalArticlePrice;
         if (advanceInput) {
           advanceInput.value = (article.advance_amount !== undefined && article.advance_amount !== null) ? article.advance_amount : 0;
         }
@@ -817,6 +869,10 @@ export function createMobileBookingView(containerEl, state) {
         clearAadhaarPhoto();
         if (article.aadhaar_image_path) {
           showAadhaarPreview(article.aadhaar_image_path, false);
+        }
+        clearAadhaarBackPhoto();
+        if (article.aadhaar_back_image_path) {
+          showAadhaarBackPreview(article.aadhaar_back_image_path, false);
         }
 
         // Update Search Card Customer / Person Name Result Box
@@ -1048,6 +1104,7 @@ export function createMobileBookingView(containerEl, state) {
 
       cameraController?.reset();
       jewelToggle.checked = false;
+      clearJewelPhoto();
       updateJewelState();
       paymentController?.reset();
       custNameInput.value = '';
@@ -1057,6 +1114,7 @@ export function createMobileBookingView(containerEl, state) {
       if (custAadhaarInput) custAadhaarInput.value = '';
       setAadhaarError(false);
       clearAadhaarPhoto();
+      clearAadhaarBackPhoto();
       if (advanceInput) advanceInput.value = '';
       fetchNextId();
       updateSubmitState();
@@ -1078,13 +1136,9 @@ export function createMobileBookingView(containerEl, state) {
         );
 
         const finalId = (articleIdInput.value.trim().toUpperCase()) || (editingArticle ? editingArticle.article_id : '0001');
-        const hasJewel = jewelToggle.checked ? 1 : 0;
-        const jewelDetails = hasJewel
-          ? (jewelDescInput.value.trim() || (editingArticle ? editingArticle.jewellery_details : '') || 'Full Bridal Set')
-          : '';
-        const jewelPrice = hasJewel
-          ? (parseFloat(jewelPriceInput.value) || (editingArticle ? editingArticle.jewellery_price : 0) || 0)
-          : 0;
+        const hasJewel = (jewelToggle.checked || Boolean(jewelPhotoBlob)) ? 1 : 0;
+        const jewelDetails = '';
+        const jewelPrice = 0;
 
         const aadhaarDigits = getAadhaarDigits();
         if (aadhaarDigits.length > 0 && aadhaarDigits.length !== 12) {
@@ -1169,12 +1223,36 @@ export function createMobileBookingView(containerEl, state) {
             // 3. If a new or replacement Aadhaar card photo was captured/selected, upload it
             if (aadhaarPhotoBlob) {
               overlayController.showProgress(
-                'Uploading Aadhaar Photo...',
-                `Saving Aadhaar card photo for #${finalId}...`
+                'Uploading Aadhaar Front Photo...',
+                `Saving Aadhaar card front photo for #${finalId}...`
               );
               const aadhaarRes = await api.uploadAadhaarPhoto(editingArticle.id, aadhaarPhotoBlob);
               if (aadhaarRes && aadhaarRes.article) {
                 updatedArticle = aadhaarRes.article;
+              }
+            }
+
+            // 4. If a new or replacement Aadhaar card back photo was captured/selected, upload it
+            if (aadhaarBackPhotoBlob) {
+              overlayController.showProgress(
+                'Uploading Aadhaar Back Photo...',
+                `Saving Aadhaar card back photo for #${finalId}...`
+              );
+              const aadhaarBackRes = await api.uploadAadhaarBackPhoto(editingArticle.id, aadhaarBackPhotoBlob);
+              if (aadhaarBackRes && aadhaarBackRes.article) {
+                updatedArticle = aadhaarBackRes.article;
+              }
+            }
+
+            // 5. If a new or replacement jewellery photo was captured/selected, upload it
+            if (jewelPhotoBlob) {
+              overlayController.showProgress(
+                'Uploading Jewellery Photo...',
+                `Saving jewellery photo for #${finalId}...`
+              );
+              const jewelRes = await api.uploadJewelleryPhoto(editingArticle.id, jewelPhotoBlob);
+              if (jewelRes && jewelRes.article) {
+                updatedArticle = jewelRes.article;
               }
             }
 
@@ -1217,6 +1295,9 @@ export function createMobileBookingView(containerEl, state) {
           formData.append('has_jewellery', hasJewel);
           formData.append('jewellery_details', jewelDetails);
           formData.append('jewellery_price', jewelPrice);
+          if (jewelPhotoBlob) {
+            formData.append('jewellery_photo', jewelPhotoBlob, `${finalId}_jewellery.jpg`);
+          }
           formData.append('customer_name', name);
           formData.append('customer_phone', custPhoneInput.value.trim());
           formData.append('customer_alt_phone', custAltPhoneInput ? custAltPhoneInput.value.trim() : '');
@@ -1226,6 +1307,9 @@ export function createMobileBookingView(containerEl, state) {
           }
           if (aadhaarPhotoBlob) {
             formData.append('aadhaar_photo', aadhaarPhotoBlob, `${finalId}_aadhaar.jpg`);
+          }
+          if (aadhaarBackPhotoBlob) {
+            formData.append('aadhaar_back_photo', aadhaarBackPhotoBlob, `${finalId}_aadhaar_back.jpg`);
           }
           formData.append('pickup_date', pickupInput.value);
           formData.append('return_date', returnInput.value);
@@ -1268,6 +1352,14 @@ export function createMobileBookingView(containerEl, state) {
       if (aadhaarPreviewUrl) {
         URL.revokeObjectURL(aadhaarPreviewUrl);
         aadhaarPreviewUrl = null;
+      }
+      if (aadhaarBackPreviewUrl) {
+        URL.revokeObjectURL(aadhaarBackPreviewUrl);
+        aadhaarBackPreviewUrl = null;
+      }
+      if (jewelPreviewUrl) {
+        URL.revokeObjectURL(jewelPreviewUrl);
+        jewelPreviewUrl = null;
       }
     },
     updateShopName(newName) {

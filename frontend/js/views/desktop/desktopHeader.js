@@ -14,15 +14,7 @@ import { openQrPairingModal } from '../../modals/qrPairingModal.js';
 import { openShopNameModal } from '../../modals/shopNameModal.js';
 import { openWhatsAppSettingsModal } from '../../modals/whatsappSettingsModal.js';
 import { openOwnerSyncModal } from '../../modals/ownerSyncModal.js';
-
-function escapeHtml(str) {
-  if (!str) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+import { escapeHtml } from '../../utils.js';
 
 /**
  * Returns header HTML string.
@@ -73,10 +65,6 @@ export function renderHeaderHTML(shopName, currentUser, logoUrl = null, shopTagl
             <span id="wa-header-label">WhatsApp</span>
           </button>
 
-          <button type="button" id="btn-backup" class="btn btn-outline btn-sm" title="Backup all inventory records to CSV file in app folder">
-            ${renderIcon('database', { size: 15 })} Backup
-          </button>
-
           <button type="button" id="btn-owner-sync" class="btn btn-outline btn-sm" title="Set Owner Dashboard password &amp; sync shop data">
             ${renderIcon('lock', { size: 15 })} Owner Password
           </button>
@@ -102,7 +90,6 @@ export function bindHeaderEvents(containerEl, callbacks) {
   const btnQr = containerEl.querySelector('#btn-qr-modal');
   const btnWaSetup = containerEl.querySelector('#btn-wa-header-setup');
   const btnReminders = containerEl.querySelector('#btn-send-reminders-header');
-  const btnBackup = containerEl.querySelector('#btn-backup') || containerEl.querySelector('#btn-export-csv');
   const btnOwnerSync = containerEl.querySelector('#btn-owner-sync');
   if (btnOwnerSync) {
     btnOwnerSync.addEventListener('click', openOwnerSyncModal);
@@ -252,24 +239,6 @@ export function bindHeaderEvents(containerEl, callbacks) {
       await api.logout();
       showToast('Signed out successfully.', 'info');
       if (onUserChange) onUserChange(null);
-    });
-  }
-
-  if (btnBackup) {
-    btnBackup.addEventListener('click', async () => {
-      const originalHtml = btnBackup.innerHTML;
-      try {
-        btnBackup.disabled = true;
-        btnBackup.innerHTML = `${renderIcon('loader', { size: 15, className: 'spin' })} Backing up...`;
-
-        const res = await api.backupNow();
-        showToast(res.message || 'Backup saved successfully in backups folder', 'success');
-      } catch (err) {
-        showToast(err.message || 'Failed to update backup', 'error');
-      } finally {
-        btnBackup.disabled = false;
-        btnBackup.innerHTML = originalHtml;
-      }
     });
   }
 }

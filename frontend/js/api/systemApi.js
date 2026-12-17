@@ -10,8 +10,12 @@ export const systemApi = {
    * @param {number} [port] - Optional server port override
    * @returns {Promise<{success: boolean, ip: string, networkCaptureUrl: string, qrCodeDataUrl: string}>}
    */
-  async getNetworkInfo(port) {
-    const url = port ? `${API_BASE}/network-info?port=${port}` : `${API_BASE}/network-info`;
+  async getNetworkInfo(port, ip) {
+    const params = new URLSearchParams();
+    if (port) params.set('port', String(port));
+    if (ip) params.set('ip', ip);
+    const qs = params.toString();
+    const url = qs ? `${API_BASE}/network-info?${qs}` : `${API_BASE}/network-info`;
     const res = await request(url);
     if (!res.ok) throw new Error('Failed to fetch network pairing info');
     return res.json();

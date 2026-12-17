@@ -30,6 +30,16 @@ def sanitize_csv_cell(value) -> str:
     return s
 
 
+def resolve_clean_title(article: dict) -> tuple[str, str]:
+    """Normalize article title and category for CSV/export output."""
+    raw_t = str(article.get("title") or "").strip()
+    cust_n = str(article.get("customer_name") or "").strip()
+    cat_n = str(article.get("category") or "Bridal").strip() or "Bridal"
+    if not raw_t or raw_t.startswith("Booking –") or raw_t.startswith("Booking -") or (cust_n and raw_t.lower() == cust_n.lower()):
+        return cat_n, cat_n
+    return raw_t, cat_n
+
+
 def generate_inventory_csv_response() -> StreamingResponse:
     """
     Generates a streaming CSV response containing all articles in inventory,
@@ -44,18 +54,12 @@ def generate_inventory_csv_response() -> StreamingResponse:
         "ID", "Article ID", "Title / Description", "Category", "Booking Stage",
         "Customer Name", "Customer Phone", "Customer Alt Phone", "Customer Address", "Pickup Date", "Return Date", "Booking Date",
         "Rental Price (₹)", "Advance (₹)", "Balance (₹)",
-        "Matching Jewellery", "Jewellery Price (₹)",
+        "Matching Jewellery",
         "Notes", "Image URL", "Created Date",
     ])
     for r in rows:
         a = dict(r)
-        raw_t = str(a.get("title") or "").strip()
-        cust_n = str(a.get("customer_name") or "").strip()
-        cat_n = str(a.get("category") or "Bridal").strip() or "Bridal"
-        if not raw_t or raw_t.startswith("Booking –") or raw_t.startswith("Booking -") or (cust_n and raw_t.lower() == cust_n.lower()):
-            clean_t = cat_n
-        else:
-            clean_t = raw_t
+        clean_t, cat_n = resolve_clean_title(a)
 
         st = (a.get("status") or "booked").lower()
         if st == "picked_up":
@@ -65,9 +69,7 @@ def generate_inventory_csv_response() -> StreamingResponse:
         else:
             stage_display = "Stage 1: Booked (Advance Paid)"
 
-        has_j = int(a.get("has_jewellery") or 0) == 1
-        j_details = str(a.get("jewellery_details") or "Yes") if has_j else "No"
-        j_price = a.get("jewellery_price") if has_j else 0
+        has_j = int(a.get("has_jewellery") or 0) == 1 or bool(a.get("jewellery_image_path"))
 
         writer.writerow([
             sanitize_csv_cell(a["id"]),
@@ -85,8 +87,7 @@ def generate_inventory_csv_response() -> StreamingResponse:
             sanitize_csv_cell(a.get("price")),
             sanitize_csv_cell(a.get("advance_amount")),
             sanitize_csv_cell(a.get("balance_amount")),
-            sanitize_csv_cell(j_details),
-            sanitize_csv_cell(j_price),
+            sanitize_csv_cell("Yes" if has_j else "No"),
             sanitize_csv_cell(a.get("notes")),
             sanitize_csv_cell(a.get("image_path")),
             sanitize_csv_cell(a.get("created_at")),

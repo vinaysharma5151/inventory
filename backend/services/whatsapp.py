@@ -543,13 +543,8 @@ def generate_ebill_text(article: Dict[str, Any], shop_name: Optional[str] = None
         else max(0.0, price - advance)
     )
 
-    has_j = int(article.get("has_jewellery") or 0) == 1
-    jewel_line = ""
-    if has_j:
-        j_det = (article.get("jewellery_details") or "Matching Set").strip() or "Matching Set"
-        j_pr = float(article.get("jewellery_price") or 0)
-        jewel_extra = f" (+₹{j_pr:,.0f})" if j_pr > 0 else ""
-        jewel_line = f"💍 *Jewellery:* {j_det}{jewel_extra}\n"
+    has_j = int(article.get("has_jewellery") or 0) == 1 or bool(article.get("jewellery_image_path"))
+    jewel_line = "💍 *Jewellery:* Paired Matching Jewellery\n" if has_j else ""
 
     balance_line = (
         "✅ *Balance:* ₹0 (Paid in Full)"

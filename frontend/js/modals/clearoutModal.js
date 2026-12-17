@@ -11,17 +11,7 @@ import { openModal, closeModal } from '../modal.js';
 import { renderIcon } from '../icons.js';
 import { api } from '../api.js';
 import { showToast } from '../toast.js';
-
-const formatINR = (val) => Number(val || 0).toLocaleString('en-IN');
-
-function escapeHtml(str) {
-  if (!str) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+import { escapeHtml, formatINR } from '../utils.js';
 
 /**
  * Opens the dues clearout modal for a specific article.

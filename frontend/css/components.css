@@ -330,36 +330,6 @@
   animation: fadeIn 0.2s ease;
 }
 
-.jewel-chips-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.jewel-select-chip {
-  padding: 5px 12px;
-  font-size: 0.76rem;
-  font-weight: 600;
-  border-radius: 999px;
-  border: 1px solid #D1C090;
-  background: #FFFFFF;
-  color: #5C4616;
-  cursor: pointer;
-  transition: all var(--transition-fast);
-}
-
-.jewel-select-chip:hover {
-  border-color: #B8860B;
-  background: #FFF9E6;
-}
-
-.jewel-select-chip.active {
-  background: #8C6A2A;
-  border-color: #8C6A2A;
-  color: #FFFFFF;
-  box-shadow: 0 2px 6px rgba(140, 106, 42, 0.25);
-}
-
 /* Switch toggle styling */
 .switch-control {
   position: relative;

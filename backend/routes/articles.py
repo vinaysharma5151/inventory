@@ -24,7 +24,13 @@ logger = logging.getLogger(__name__)
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 
 from backend.config import DATA_DIR
-from backend.database import article_row_to_dict, generate_article_id, get_db
+from backend.database import (
+    article_row_to_dict,
+    generate_article_id,
+    get_db,
+    mark_article_id_used,
+    release_article_id,
+)
 from backend.models import ArticleUpdate, ClearDuesRequest
 from backend.services.auth import (
     get_client_ip,
@@ -36,7 +42,12 @@ from backend.services.backup_service import update_inventory_csv_backup
 from backend.services.export_service import generate_inventory_csv_response
 from backend.services.image_service import save_article_image
 from backend.sse import broadcast
-from backend.services.owner_dashboard import trigger_background_sync
+from backend.services.owner_dashboard import (
+    ack_remote_delete_complete,
+    fetch_remote_delete_requests,
+    submit_delete_request,
+    trigger_background_sync,
+)
 
 router = APIRouter()
 
@@ -66,6 +77,24 @@ def _normalize_aadhaar(value: Optional[str]) -> Optional[str]:
             detail="Aadhaar number must be exactly 12 digits.",
         )
     return cleaned
+
+
+_background_tasks: set[asyncio.Task] = set()
+
+
+def _on_bg_task_done(task: asyncio.Task) -> None:
+    _background_tasks.discard(task)
+    if not task.cancelled():
+        exc = task.exception()
+        if exc is not None:
+            logger.warning(f"[BG_TASK] Isolated background task error: {exc}")
+
+
+def _spawn_background(coro) -> asyncio.Task:
+    task = asyncio.create_task(coro)
+    _background_tasks.add(task)
+    task.add_done_callback(_on_bg_task_done)
+    return task
 
 
 def _remove_upload_file(img_path: Optional[str]) -> None:
@@ -234,6 +263,7 @@ async def create_article(
     customer_address: Optional[str]   = Form(None),
     aadhaar_number:   Optional[str]   = Form(None),
     aadhaar_photo:    Optional[UploadFile] = File(None),
+    aadhaar_back_photo: Optional[UploadFile] = File(None),
     pickup_date:      Optional[str]   = Form(None),
     booking_date:     Optional[str]   = Form(None),
     return_date:      Optional[str]   = Form(None),
@@ -241,6 +271,7 @@ async def create_article(
     has_jewellery:    Optional[Any]   = Form(0),
     jewellery_details:Optional[str]   = Form(None),
     jewellery_price:  Optional[Any]   = Form(0),
+    jewellery_photo:  Optional[UploadFile] = File(None),
     current_user:     dict            = Depends(require_staff_or_owner),
 ):
     """
@@ -262,10 +293,10 @@ async def create_article(
         if db.execute("SELECT id FROM articles WHERE article_id = ?", (final_id,)).fetchone():
             final_id = f"{final_id}-{uuid.uuid4().hex[:4]}"
 
-    # Save photo using specialized image pipeline
-    image_path = save_article_image(photo, final_id)
+    # Save photo using specialized image pipeline (offloaded to worker thread so event loop stays lag-free)
+    image_path = await asyncio.to_thread(save_article_image, photo, final_id)
 
-    # Validate & optionally save Aadhaar number and photo
+    # Validate & optionally save Aadhaar number and front/back photos
     clean_aadhaar = _normalize_aadhaar(aadhaar_number)
     aadhaar_image_path = None
     if aadhaar_photo and getattr(aadhaar_photo, "filename", None):
@@ -274,7 +305,16 @@ async def create_article(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Only image files are allowed for Aadhaar photo.",
             )
-        aadhaar_image_path = save_article_image(aadhaar_photo, f"{final_id}_aadhaar")
+        aadhaar_image_path = await asyncio.to_thread(save_article_image, aadhaar_photo, f"{final_id}_aadhaar")
+
+    aadhaar_back_image_path = None
+    if aadhaar_back_photo and getattr(aadhaar_back_photo, "filename", None):
+        if not (aadhaar_back_photo.content_type or "").startswith("image/"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Only image files are allowed for Aadhaar back photo.",
+            )
+        aadhaar_back_image_path = await asyncio.to_thread(save_article_image, aadhaar_back_photo, f"{final_id}_aadhaar_back")
 
     price_f   = max(0.0, float(price or 0))
     advance_f = max(0.0, float(advance_amount or 0))
@@ -300,6 +340,16 @@ async def create_article(
     except Exception:
         has_jewel_val = 0
 
+    jewellery_image_path = None
+    if jewellery_photo and getattr(jewellery_photo, "filename", None):
+        if not (jewellery_photo.content_type or "").startswith("image/"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Only image files are allowed for jewellery photo.",
+            )
+        jewellery_image_path = await asyncio.to_thread(save_article_image, jewellery_photo, f"{final_id}_jewellery")
+        has_jewel_val = 1
+
     jewel_details_val = (jewellery_details or "").strip() if has_jewel_val else ""
 
     try:
@@ -312,10 +362,10 @@ async def create_article(
            (article_id, title, category, price, security_deposit,
             advance_amount, balance_amount, notes,
             image_path, source, customer_name, customer_phone, customer_alt_phone, customer_address,
-            aadhaar_number, aadhaar_image_path,
+            aadhaar_number, aadhaar_image_path, aadhaar_back_image_path,
             pickup_date, booking_date, return_date, salesman_name,
-            status, has_jewellery, jewellery_details, jewellery_price)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            status, has_jewellery, jewellery_details, jewellery_price, jewellery_image_path)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             final_id,
             final_title,
@@ -333,6 +383,7 @@ async def create_article(
             customer_address or None,
             clean_aadhaar,
             aadhaar_image_path,
+            aadhaar_back_image_path,
             pickup_date or None,
             booking_date or None,
             return_date or None,
@@ -341,9 +392,11 @@ async def create_article(
             has_jewel_val,
             jewel_details_val,
             jewel_price_val,
+            jewellery_image_path,
         ),
     )
     db.commit()
+    mark_article_id_used(final_id)
 
     new_id = db.execute("SELECT last_insert_rowid()").fetchone()[0]
     article = _get_or_404(new_id)
@@ -362,21 +415,23 @@ async def create_article(
     await broadcast("NEW_ARTICLE", article)
     trigger_background_sync()
 
-    # Auto-dispatch WhatsApp booking confirmation with photo to customer
+    # Auto-dispatch WhatsApp booking confirmation with photo in background (never block booking response)
     wa_dispatch = None
     target_cust_phone = (customer_phone or customer_alt_phone or "").strip()
     if target_cust_phone and len(re.sub(r"\D", "", target_cust_phone)) >= 10:
-        try:
-            from backend.services.whatsapp import send_booking_ebill
-            wa_ok, wa_msg, wa_details = send_booking_ebill(new_id)
-            wa_dispatch = {"success": wa_ok, "message": wa_msg}
-            if wa_ok:
-                logger.info(f"[ARTICLE_CREATE] Auto-dispatched WhatsApp confirmation with photo for article #{final_id}")
-            else:
-                logger.warning(f"[ARTICLE_CREATE] Auto-dispatch WhatsApp notice: {wa_msg}")
-        except Exception as wa_err:
-            logger.warning(f"[ARTICLE_CREATE] Auto-dispatch WhatsApp isolated error: {wa_err}")
-            wa_dispatch = {"success": False, "error": str(wa_err)}
+        def _send_wa_bg(art_pk: int, art_code: str) -> None:
+            try:
+                from backend.services.whatsapp import send_booking_ebill
+                wa_ok, wa_msg, _ = send_booking_ebill(art_pk)
+                if wa_ok:
+                    logger.info(f"[ARTICLE_CREATE] Auto-dispatched WhatsApp confirmation with photo for article #{art_code}")
+                else:
+                    logger.warning(f"[ARTICLE_CREATE] Auto-dispatch WhatsApp notice: {wa_msg}")
+            except Exception as wa_err:
+                logger.warning(f"[ARTICLE_CREATE] Auto-dispatch WhatsApp isolated error: {wa_err}")
+
+        _spawn_background(asyncio.to_thread(_send_wa_bg, new_id, final_id))
+        wa_dispatch = {"success": True, "queued": True, "message": "WhatsApp confirmation queued in background."}
 
     return {
         "success": True,
@@ -488,6 +543,10 @@ async def update_article(
     )
     db.commit()
 
+    if "article_id" in updates and updates["article_id"] != existing.get("article_id"):
+        release_article_id(existing.get("article_id"))
+        mark_article_id_used(updates["article_id"])
+
     updated = _get_or_404(article_id)
 
     ip = get_client_ip(request)
@@ -524,10 +583,12 @@ async def update_article_photo(
         )
 
     article = _get_or_404(article_id)
-    new_image_path = save_article_image(photo, article.get("article_id") or str(article_id))
+    new_image_path = await asyncio.to_thread(save_article_image, photo, article.get("article_id") or str(article_id))
 
-    # Remove previous image file if not a seeded sample
-    _remove_upload_file(article.get("image_path", ""))
+    # Remove previous image file in background if not a seeded sample
+    old_img = article.get("image_path", "")
+    if old_img:
+        _spawn_background(asyncio.to_thread(_remove_upload_file, old_img))
 
     db = get_db()
     db.execute(
@@ -557,17 +618,17 @@ async def update_article_photo(
     }
 
 
-@router.post("/articles/{article_id}/aadhaar-photo")
-async def update_aadhaar_photo(
+async def _update_article_image_column(
     article_id: int,
-    photo: UploadFile = File(...),
-    request: Request = None,
-    current_user: dict = Depends(require_staff_or_owner),
+    photo: UploadFile,
+    column_name: str,
+    file_suffix: str,
+    audit_action: str,
+    success_message: str,
+    request: Optional[Request],
+    current_user: dict,
 ):
-    """
-    Upload or replace customer Aadhaar card photo for an existing article.
-    Validates image, strips metadata, saves medium JPEG, and broadcasts update.
-    """
+    """Shared helper to replace front or back Aadhaar card photo and broadcast SSE update."""
     if not (photo.content_type or "").startswith("image/"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -576,15 +637,23 @@ async def update_aadhaar_photo(
 
     article = _get_or_404(article_id)
     aid_str = article.get("article_id") or str(article_id)
-    new_aadhaar_path = save_article_image(photo, f"{aid_str}_aadhaar")
+    new_path = await asyncio.to_thread(save_article_image, photo, f"{aid_str}_{file_suffix}")
 
-    _remove_upload_file(article.get("aadhaar_image_path", ""))
+    old_path = article.get(column_name, "")
+    if old_path:
+        _spawn_background(asyncio.to_thread(_remove_upload_file, old_path))
 
     db = get_db()
-    db.execute(
-        "UPDATE articles SET aadhaar_image_path = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-        (new_aadhaar_path, article_id),
-    )
+    if column_name == "jewellery_image_path":
+        db.execute(
+            f"UPDATE articles SET {column_name} = ?, has_jewellery = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (new_path, article_id),
+        )
+    else:
+        db.execute(
+            f"UPDATE articles SET {column_name} = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (new_path, article_id),
+        )
     db.commit()
 
     updated = _get_or_404(article_id)
@@ -592,11 +661,11 @@ async def update_aadhaar_photo(
     ip = get_client_ip(request) if request else None
     log_audit_event(
         db,
-        action="UPDATE_AADHAAR_PHOTO",
+        action=audit_action,
         username=current_user.get("username"),
         role=current_user.get("role"),
         target_id=str(article_id),
-        details=f"Updated Aadhaar photo for article {aid_str}",
+        details=f"Updated {file_suffix} photo for article {aid_str}",
         ip_address=ip,
     )
 
@@ -604,8 +673,68 @@ async def update_aadhaar_photo(
     return {
         "success": True,
         "article": updated,
-        "message": "Aadhaar card photo updated successfully.",
+        "message": success_message,
     }
+
+
+@router.post("/articles/{article_id}/aadhaar-photo")
+async def update_aadhaar_photo(
+    article_id: int,
+    photo: UploadFile = File(...),
+    request: Request = None,
+    current_user: dict = Depends(require_staff_or_owner),
+):
+    """Upload or replace customer Aadhaar card front photo for an existing article."""
+    return await _update_article_image_column(
+        article_id,
+        photo,
+        "aadhaar_image_path",
+        "aadhaar",
+        "UPDATE_AADHAAR_PHOTO",
+        "Aadhaar card front photo updated successfully.",
+        request,
+        current_user,
+    )
+
+
+@router.post("/articles/{article_id}/aadhaar-back-photo")
+async def update_aadhaar_back_photo(
+    article_id: int,
+    photo: UploadFile = File(...),
+    request: Request = None,
+    current_user: dict = Depends(require_staff_or_owner),
+):
+    """Upload or replace customer Aadhaar card back photo for an existing article."""
+    return await _update_article_image_column(
+        article_id,
+        photo,
+        "aadhaar_back_image_path",
+        "aadhaar_back",
+        "UPDATE_AADHAAR_BACK_PHOTO",
+        "Aadhaar card back photo updated successfully.",
+        request,
+        current_user,
+    )
+
+
+@router.post("/articles/{article_id}/jewellery-photo")
+async def update_jewellery_photo(
+    article_id: int,
+    photo: UploadFile = File(...),
+    request: Request = None,
+    current_user: dict = Depends(require_staff_or_owner),
+):
+    """Upload or replace matching jewellery photo for an existing article."""
+    return await _update_article_image_column(
+        article_id,
+        photo,
+        "jewellery_image_path",
+        "jewellery",
+        "UPDATE_JEWELLERY_PHOTO",
+        "Jewellery photo updated successfully.",
+        request,
+        current_user,
+    )
 
 
 @router.post("/articles/{article_id}/clear-dues")
@@ -726,6 +855,41 @@ async def pickup_article(
     }
 
 
+async def _remove_article_and_files(
+    article: dict,
+    audit_action: str,
+    details: str,
+    request: Optional[Request],
+    current_user: dict,
+    role_override: Optional[str] = None,
+) -> None:
+    """Shared helper to delete article record, remove upload files in background, audit, and broadcast."""
+    article_id = article["id"]
+    for key in ("image_path", "aadhaar_image_path", "aadhaar_back_image_path", "jewellery_image_path"):
+        p = article.get(key, "")
+        if p:
+            _spawn_background(asyncio.to_thread(_remove_upload_file, p))
+
+    db = get_db()
+    db.execute("DELETE FROM articles WHERE id = ?", (article_id,))
+    db.commit()
+    release_article_id(article.get("article_id"))
+
+    ip = get_client_ip(request) if request else None
+    log_audit_event(
+        db,
+        action=audit_action,
+        username=current_user.get("username"),
+        role=role_override or current_user.get("role"),
+        target_id=str(article_id),
+        details=details,
+        ip_address=ip,
+    )
+
+    await broadcast("DELETE_ARTICLE", {"id": article_id})
+    trigger_background_sync()
+
+
 @router.post("/articles/{article_id}/return")
 @router.post("/articles/{article_id}/return-and-delete")
 async def return_article(
@@ -736,36 +900,17 @@ async def return_article(
 ):
     """
     Stage 3: Customer returns the article back to the showroom.
-    Once returned, the garment's booking cycle is complete.
-    Removes the article's uploaded photo from disk and removes its record from the database.
+    Removes the article's uploaded photos from disk and removes its record from the database.
     Does NOT touch, modify, or harm any backup files in backups/.
     """
     article = _get_or_404(article_id)
-
-    # 1. Remove photo files from uploads/ (skip sample_ seeded images)
-    _remove_upload_file(article.get("image_path", ""))
-    _remove_upload_file(article.get("aadhaar_image_path", ""))
-
-    # 2. Delete article data from SQLite database (backup files are never touched)
-    db = get_db()
-    db.execute("DELETE FROM articles WHERE id = ?", (article_id,))
-    db.commit()
-
-    ip = get_client_ip(request) if request else None
-    log_audit_event(
-        db,
-        action="RETURN_ARTICLE",
-        username=current_user.get("username"),
-        role=current_user.get("role"),
-        target_id=str(article_id),
-        details=f"Article {article.get('article_id')} returned by customer — photo and database record removed",
-        ip_address=ip,
+    await _remove_article_and_files(
+        article,
+        "RETURN_ARTICLE",
+        f"Article {article.get('article_id')} returned by customer — photo and database record removed",
+        request,
+        current_user,
     )
-
-    # 3. Notify real-time SSE clients to remove the article card
-    await broadcast("DELETE_ARTICLE", {"id": article_id})
-    trigger_background_sync()
-
     return {
         "success": True,
         "deleted": True,
@@ -774,40 +919,96 @@ async def return_article(
     }
 
 
+async def execute_approved_delete_requests() -> int:
+    """Poll Owner Dashboard for approved/rejected delete requests and delete approved articles locally."""
+    db = get_db()
+    pending_rows = db.execute(
+        "SELECT id, local_id, remote_request_id FROM delete_requests WHERE status = 'pending'"
+    ).fetchall()
+    if not pending_rows:
+        return 0
+
+    remote_items = await asyncio.to_thread(fetch_remote_delete_requests)
+    if not remote_items:
+        return 0
+
+    by_remote_id = {r.get("id"): r for r in remote_items if r.get("id") is not None}
+    by_local_id = {r.get("local_id"): r for r in remote_items if r.get("local_id") is not None}
+    executed = 0
+
+    for row in pending_rows:
+        remote = by_remote_id.get(row["remote_request_id"]) or by_local_id.get(row["local_id"])
+        if not remote:
+            continue
+        r_status = (remote.get("status") or "").lower()
+        if r_status == "approved":
+            art_row = db.execute("SELECT * FROM articles WHERE id = ?", (row["local_id"],)).fetchone()
+            if art_row:
+                art = dict(art_row)
+                await _remove_article_and_files(
+                    art,
+                    "DELETE_ARTICLE_APPROVED",
+                    f"Owner approved deletion of article {art.get('article_id')} ({art.get('title')})",
+                    None,
+                    {"username": "Owner", "role": "owner"},
+                    role_override="owner",
+                )
+            db.execute(
+                "UPDATE delete_requests SET status = 'completed', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (row["id"],),
+            )
+            db.commit()
+            if remote.get("id"):
+                _spawn_background(asyncio.to_thread(ack_remote_delete_complete, int(remote["id"])))
+            executed += 1
+        elif r_status == "rejected":
+            db.execute(
+                "UPDATE delete_requests SET status = 'rejected', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (row["id"],),
+            )
+            db.commit()
+
+    return executed
+
+
+@router.post("/articles/{article_id}/request-delete")
 @router.delete("/articles/{article_id}")
 async def delete_article(
     article_id: int,
     request: Request,
-    current_user: dict = Depends(require_owner),
+    current_user: dict = Depends(require_staff_or_owner),
 ):
     """
-    Permanently delete an article and its uploaded image.
-    Protected with require_owner.
+    Send an article deletion request to the remote Owner Dashboard.
+    The article is NOT deleted until the Owner approves it from the Owner Dashboard.
     """
     article = _get_or_404(article_id)
-
-    # Remove image files unless seeded sample
-    _remove_upload_file(article.get("image_path", ""))
-    _remove_upload_file(article.get("aadhaar_image_path", ""))
+    requester = current_user.get("username") or "Staff"
+    res = await asyncio.to_thread(submit_delete_request, article, requester, "")
+    if not res.get("success"):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=res.get("detail") or "Could not send delete request to Owner Dashboard.",
+        )
 
     db = get_db()
-    db.execute("DELETE FROM articles WHERE id = ?", (article_id,))
-    db.commit()
-
     ip = get_client_ip(request)
     log_audit_event(
         db,
-        action="DELETE_ARTICLE",
-        username=current_user.get("username"),
-        role="owner",
+        action="REQUEST_DELETE_ARTICLE",
+        username=requester,
+        role=current_user.get("role"),
         target_id=str(article_id),
-        details=f"Deleted article {article.get('article_id')} ({article.get('title')})",
+        details=f"Sent delete approval request to Owner Dashboard for article {article.get('article_id')}",
         ip_address=ip,
     )
 
-    await broadcast("DELETE_ARTICLE", {"id": article_id})
-    trigger_background_sync()
-    return {"success": True, "message": "Article deleted successfully."}
+    return {
+        "success": True,
+        "pending_approval": True,
+        "already_pending": bool(res.get("already_pending")),
+        "message": f"Delete request sent to Owner Dashboard for article {article['article_id']}. Waiting for Owner approval.",
+    }
 
 
 @router.get("/export/csv")

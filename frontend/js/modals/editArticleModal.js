@@ -13,17 +13,7 @@ import { renderIcon } from '../icons.js';
 import { api } from '../api.js';
 import { compressToMediumResolution } from '../imageUtils.js';
 import { showToast } from '../toast.js';
-
-function escapeHtml(str) {
-  if (!str) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-const formatINR = (val) => Number(val || 0).toLocaleString('en-IN');
+import { escapeHtml, formatINR } from '../utils.js';
 
 /**
  * Opens the Edit Article / Booking modal.
@@ -43,9 +33,7 @@ export function openEditArticleModal(article, { onUpdate } = {}) {
     ? Number(article.balance_amount)
     : Math.max(0, numPrice - numAdvance);
 
-  const hasJewel = Number(article.has_jewellery || 0) === 1;
-  const initialJewelDetails = article.jewellery_details || 'Full Bridal Set';
-  const initialJewelPrice = Number(article.jewellery_price) || 0;
+  const hasJewel = Number(article.has_jewellery || 0) === 1 || Boolean(article.jewellery_image_path);
 
   const cleanTitle = (article.title && !article.title.startsWith('Booking –') && !article.title.startsWith('Booking -') && article.title !== article.customer_name)
     ? article.title
@@ -229,24 +217,17 @@ export function openEditArticleModal(article, { onUpdate } = {}) {
           </div>
 
           <div class="jewellery-body-content" id="edit-jewel-body" style="display: ${hasJewel ? 'flex' : 'none'};">
-            <label class="input-label" style="font-size: 0.74rem;">Select Jewellery Set Type</label>
-            <div class="jewel-chips-grid" id="edit-jewel-chips">
-              <button type="button" class="jewel-select-chip ${initialJewelDetails === 'Full Bridal Set' ? 'active' : ''}" data-val="Full Bridal Set">Full Bridal Set</button>
-              <button type="button" class="jewel-select-chip ${initialJewelDetails.includes('Choker') ? 'active' : ''}" data-val="Choker & Necklace">Choker &amp; Necklace</button>
-              <button type="button" class="jewel-select-chip ${initialJewelDetails.includes('Matha Patti') ? 'active' : ''}" data-val="Matha Patti & Nath">Matha Patti &amp; Nath</button>
-              <button type="button" class="jewel-select-chip ${initialJewelDetails.includes('Earrings') ? 'active' : ''}" data-val="Earrings & Tikka">Earrings &amp; Tikka</button>
-              <button type="button" class="jewel-select-chip" data-val="Other / Custom">Other / Custom</button>
+            <label class="input-label" style="font-size: 0.74rem;">Jewellery Photo</label>
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <button type="button" class="btn btn-outline btn-sm" id="edit-jewel-photo-btn">
+                ${renderIcon('image', { size: 15 })} ${article.jewellery_image_path ? 'Replace Jewellery Photo' : 'Upload Jewellery Photo'}
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm" id="edit-jewel-photo-clear" style="display: none;">
+                ${renderIcon('x', { size: 14 })} Cancel Selection
+              </button>
             </div>
-            <div>
-              <input type="text" id="edit-jewel-desc" class="input-field" placeholder="Jewellery description / set code..." value="${escapeHtml(initialJewelDetails)}" style="font-size: 0.85rem;" />
-            </div>
-            <div>
-              <label class="input-label" for="edit-jewel-price" style="font-size: 0.74rem;">Jewellery Rental Extra Price (₹)</label>
-              <div class="currency-input-container">
-                <span class="currency-symbol-prefix">₹</span>
-                <input type="number" id="edit-jewel-price" min="0" step="100" class="input-field" placeholder="e.g. 3000" value="${initialJewelPrice}" />
-              </div>
-            </div>
+            <img id="edit-jewel-photo-preview" src="${escapeHtml(article.jewellery_image_path || '')}" alt="Jewellery Preview" style="display: ${article.jewellery_image_path ? 'block' : 'none'}; max-width: 100%; max-height: 140px; object-fit: contain; border-radius: 6px; border: 1px solid var(--border-light, #E5E7EB); background: #fff; margin-top: 8px;" />
+            <input type="file" id="edit-jewel-photo-input" accept="image/*" style="display: none;" />
           </div>
         </div>
 
@@ -428,14 +409,17 @@ export function openEditArticleModal(article, { onUpdate } = {}) {
     btnChangePhoto.innerHTML = `${renderIcon('upload', { size: 14 })} Choose Replacement Photo`;
   });
 
-  // Jewellery Add-on Toggle and Presets
+  // Jewellery Add-on Toggle & Photo
   const jewelBox = modalEl.querySelector('#edit-jewel-box');
   const jewelToggle = modalEl.querySelector('#edit-toggle-jewel');
   const jewelBody = modalEl.querySelector('#edit-jewel-body');
-  const jewelChips = modalEl.querySelectorAll('#edit-jewel-chips .jewel-select-chip');
-  const jewelDescInput = modalEl.querySelector('#edit-jewel-desc');
-  const jewelPriceInput = modalEl.querySelector('#edit-jewel-price');
   const jewelHeader = modalEl.querySelector('#edit-jewel-toggle-header');
+  const jewelPhotoBtn = modalEl.querySelector('#edit-jewel-photo-btn');
+  const jewelPhotoClearBtn = modalEl.querySelector('#edit-jewel-photo-clear');
+  const jewelPhotoPreview = modalEl.querySelector('#edit-jewel-photo-preview');
+  const jewelPhotoInput = modalEl.querySelector('#edit-jewel-photo-input');
+  let newJewelPhotoBlob = null;
+  let newJewelPhotoUrl = null;
 
   const updateJewelState = () => {
     if (jewelToggle.checked) {
@@ -455,19 +439,31 @@ export function openEditArticleModal(article, { onUpdate } = {}) {
     }
   });
 
-  jewelChips.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      jewelChips.forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      const val = btn.dataset.val;
-      if (val === 'Other / Custom') {
-        jewelDescInput.value = '';
-        jewelDescInput.placeholder = 'Enter jewellery details (e.g. Polki Set #3)...';
-        jewelDescInput.focus();
-      } else {
-        jewelDescInput.value = val;
-      }
-    });
+  jewelPhotoBtn?.addEventListener('click', () => jewelPhotoInput?.click());
+  jewelPhotoClearBtn?.addEventListener('click', () => {
+    newJewelPhotoBlob = null;
+    if (newJewelPhotoUrl) { URL.revokeObjectURL(newJewelPhotoUrl); newJewelPhotoUrl = null; }
+    if (jewelPhotoPreview) {
+      jewelPhotoPreview.src = article.jewellery_image_path || '';
+      jewelPhotoPreview.style.display = article.jewellery_image_path ? 'block' : 'none';
+    }
+    if (jewelPhotoClearBtn) jewelPhotoClearBtn.style.display = 'none';
+    if (jewelPhotoInput) jewelPhotoInput.value = '';
+  });
+  jewelPhotoInput?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressToMediumResolution(file);
+      if (!compressed) return;
+      if (newJewelPhotoUrl) URL.revokeObjectURL(newJewelPhotoUrl);
+      newJewelPhotoBlob = compressed;
+      newJewelPhotoUrl = URL.createObjectURL(compressed);
+      if (jewelPhotoPreview) { jewelPhotoPreview.src = newJewelPhotoUrl; jewelPhotoPreview.style.display = 'block'; }
+      if (jewelPhotoClearBtn) jewelPhotoClearBtn.style.display = 'inline-flex';
+    } catch (_) {
+      showToast('Failed to process jewellery photo', 'error');
+    }
   });
 
   // Sync title field with Collection Category
@@ -505,9 +501,9 @@ export function openEditArticleModal(article, { onUpdate } = {}) {
     const editCategoryVal = modalEl.querySelector('#edit-category').value;
     const editTitleVal = modalEl.querySelector('#edit-title').value.trim() || editCategoryVal;
 
-    const hasJewelVal = jewelToggle.checked ? 1 : 0;
-    const jewelDetailsVal = hasJewelVal ? (jewelDescInput.value.trim() || 'Full Bridal Set') : '';
-    const jewelPriceVal = hasJewelVal ? (parseFloat(jewelPriceInput.value) || 0) : 0;
+    const hasJewelVal = (jewelToggle.checked || Boolean(newJewelPhotoBlob)) ? 1 : 0;
+    const jewelDetailsVal = '';
+    const jewelPriceVal = 0;
 
     const payload = {
       article_id: updatedId,
@@ -542,6 +538,15 @@ export function openEditArticleModal(article, { onUpdate } = {}) {
         const photoRes = await api.uploadArticlePhoto(article.id, newPhotoBlob);
         if (photoRes?.article) {
           updatedArticle = photoRes.article;
+        }
+      }
+
+      // 3. If jewellery photo was selected, upload it
+      if (newJewelPhotoBlob) {
+        saveBtn.innerHTML = `${renderIcon('loader', { size: 16, className: 'spinner-icon' })} Uploading Jewellery Photo...`;
+        const jewelRes = await api.uploadJewelleryPhoto(article.id, newJewelPhotoBlob);
+        if (jewelRes?.article) {
+          updatedArticle = jewelRes.article;
         }
       }
 
